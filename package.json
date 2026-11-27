@@ -1,0 +1,28 @@
+{
+  "name": "echochat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TypeScript chat app whose message routing is a swappable plugin",
+  "engines": {
+    "node": ">=24.9"
+  },
+  "scripts": {
+    "build:client": "esbuild src/client/main.ts --bundle --format=esm --target=es2022 --outfile=public/app.js",
+    "watch:client": "esbuild src/client/main.ts --bundle --format=esm --target=es2022 --outfile=public/app.js --watch",
+    "dev": "node scripts/dev.ts",
+    "start": "pnpm run build:client && node src/server/main.ts",
+    "test": "node --test test/",
+    "typecheck": "tsc --noEmit",
+    "check": "pnpm run typecheck && pnpm run test"
+  },
+  "dependencies": {
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,168 @@
+# EchoChat
+
+TypeScript로 만든 채팅 앱입니다. 지금은 **혼자 메시지를 보내면 Echo가 같은 내용을 돌려주는** 1인 모드로 동작하고,
+같은 서버를 **라우터 플러그인 교체만으로** 여러 명 채팅으로 바꿀 수 있게 설계했습니다.
+
+- 서버: Node.js + `ws` (WebSocket), 별도 빌드 없이 TypeScript를 그대로 실행
+- 클라이언트: TypeScript + DOM, esbuild로 번들
+- 의존성: `ws` 하나 (+ 개발용 `typescript`, `esbuild`)
+
+## 실행
+
+```sh
+pnpm install
+pnpm start        # 클라이언트 빌드 후 http://127.0.0.1:4310
+```
+
+개발 중에는 클라이언트 번들 watch와 서버 자동 재시작을 함께 돌립니다.
+
+```sh
+pnpm dev
+```
+
+| 스크립트 | 하는 일 |
+| --- | --- |
+| `pnpm start` | 클라이언트 번들 빌드 → 서버 실행 |
+| `pnpm dev` | esbuild watch + `node --watch` 서버 |
+| `pnpm test` | 단위/통합 테스트 (실제 WebSocket 서버 사용) |
+| `pnpm typecheck` | `tsc --noEmit` |
+| `pnpm check` | typecheck + test |
+
+## 구조
+
+```
+src/
+  core/                  공유 계약 (타입, 프로토콜, 커널)
+    types.ts             Member, ChatMessage, InboxEntry, Delivery
+    services.ts          ServiceMap + MessageRouter / HistoryStore 인터페이스
+    kernel.ts            플러그인 커널 (effect, provide, get, dispose)
+    protocol.ts          WebSocket 프레임 검증
+  plugins/
+    history-memory.ts    참여자별 인메모리 히스토리
+    router-echo.ts       기본값: 보낸 사람에게 Echo 응답
+    router-broadcast.ts  확장 예시: 다른 모든 참여자에게 전달
+    index.ts             내장 카탈로그 + 외부 모듈 로더
+  server/
+    config.ts            echochat.config.json 검증
+    server.ts            HTTP 정적 서빙 + WebSocket 세션/전달
+    main.ts              부트스트랩
+  client/
+    main.ts              연결, 재연결, 렌더링
+public/
+  index.html, styles.css
+```
+
+메시지가 흐르는 순서는 항상 같습니다.
+
+```
+브라우저 ──send──▶ 서버
+                  1. 메시지 생성 (id, 시각, 작성자)
+                  2. history.append(보낸 사람, self)   ──▶ history 서비스
+                  3. 보낸 사람에게 self 전달
+                  4. router.route(...)                 ──▶ router 서비스
+                  5. 라우터가 돌려준 Delivery를 각 수신자에게 기록·전달
+```
+
+**서버는 "보낸 사람의 사본"을 항상 직접 전달하고, 라우터는 "그 밖에 누가 무엇을 더 받는가"만 결정합니다.**
+그래서 라우터를 바꿔도 전달·기록·재연결 로직은 그대로입니다.
+
+## 플러그인 교체
+
+`echochat.config.json`의 `plugins` 배열만 바꾸면 됩니다. 코드는 건드리지 않습니다.
+
+```json
+{
+  "host": "127.0.0.1",
+  "port": 4310,
+  "plugins": ["history-memory", "router-echo"],
+  "historyCapacity": 200,
+  "messageMaxLength": 4000
+}
+```
+
+여러 명 채팅으로 전환:
+
+```json
+"plugins": ["history-memory", "router-broadcast"]
+```
+
+서버를 다시 시작하고 브라우저 탭을 두 개 열면(`http://127.0.0.1:4310?name=앨리스`, `...?name=밥`)
+서로의 메시지가 `broadcast`로 도착합니다. 같은 설정으로 Echo 응답은 사라집니다.
+
+### 내장 플러그인
+
+| 이름 | 제공 서비스 | 동작 |
+| --- | --- | --- |
+| `history-memory` | `history` | 참여자별 최근 메시지 보관, 재연결 시 재생 |
+| `router-echo` | `router` | 보낸 사람에게 같은 내용의 Echo 응답 |
+| `router-broadcast` | `router` | 보낸 사람을 제외한 모든 접속자에게 전달 |
+
+정확히 하나의 플러그인이 `router`를 제공해야 하며, 없으면 부팅이 실패합니다.
+
+### 외부 플러그인 파일
+
+`plugins` 항목은 내장 이름 대신 **모듈 경로**일 수 있습니다. 기본 export가 `(config) => Plugin` 팩토리이면 됩니다.
+
+```ts
+// my-router.ts
+import type { Plugin } from './src/core/kernel.ts'
+import { createMessage } from './src/core/message.ts'
+
+export default function createMyRouter(): Plugin {
+  return {
+    name: 'router-my',
+    apply(context) {
+      context.provide('router', {
+        name: 'my',
+        route({ message, sender }) {
+          return [
+            { to: sender.id, kind: 'echo', message: createMessage(sender, `받았어요: ${message.text}`) },
+          ]
+        },
+      })
+    },
+  }
+}
+```
+
+```json
+"plugins": ["history-memory", "./my-router.ts"]
+```
+
+경로는 설정 파일 위치 기준으로 해석됩니다. 외부 모듈은 타입 시스템 밖이므로 로더가 `name`/`apply` 모양을 검사하고,
+모양이 맞지 않으면 부팅 시점에 어떤 파일이 잘못됐는지 알려주며 실패합니다.
+
+### 확장 지점
+
+- **다른 전달 규칙**: 방/채널 라우터, DM 라우터, 특정 사용자만 받는 라우터를 같은 `MessageRouter`로 구현
+- **AI 응답**: `route`가 비동기이므로 LLM 호출 후 `kind: 'direct'` 응답을 반환 가능
+- **히스토리 영속화**: `HistoryStore`를 SQLite/Redis 구현으로 교체 (`history-memory` 대신 새 플러그인)
+- **서비스 추가**: `ServiceMap`에 이름을 추가하고 `provide`/`get`으로 연결
+
+## 동작 세부
+
+- 참여자 id는 브라우저 `localStorage`에 저장되어 재연결해도 유지됩니다. 같은 id로 다시 접속하면
+  이전 소켓은 교체되고, 받았던 메시지가 히스토리에서 재생됩니다.
+- 연결이 끊기면 0.6초부터 최대 8초까지 지수 백오프로 재연결합니다.
+- 서버는 WebSocket 경계에서 프레임을 검증합니다: JSON 여부, `type`, 문자열 길이(설정값), 공백-only 거부.
+  거부 사유는 `error` 프레임의 코드(`invalid_frame`, `message_rejected`, `route_failed`)로 전달됩니다.
+- 한글 IME 조합 중 Enter는 전송하지 않고, 조합이 끝난 Enter만 전송합니다.
+- 30초 하트비트로 끊긴 소켓을 정리합니다.
+
+## 테스트
+
+`pnpm test`는 실제 서버를 임시 포트에 띄우고 WebSocket 클라이언트로 붙어서 검증합니다.
+
+- Echo 응답과 자기 사본, 히스토리 재생, 길이/빈 메시지 거부
+- 브로드캐스트 전달, 보낸 사람 중복 수신 없음
+- 설정에 따라 전달 방식이 실제로 바뀌는지 (플러그인 교체 검증)
+- 커널의 의존성 검증, 중복 제공 거부, 실패 시 롤백, 역순 정리
+- 외부 플러그인 모듈 로딩과 잘못된 모듈 거부
+- 정적 파일 서빙과 경로 탈출 차단
+
+## 알려진 한계
+
+- 히스토리는 프로세스 메모리에만 있어 재시작하면 사라집니다.
+- 인증이 없습니다. 참여자 id와 이름은 클라이언트가 보내는 값을 신뢰합니다 (데모 범위).
+- 방/채널 개념이 없어 접속자 전체가 한 공간입니다.
+- 참여자 목록은 현재 접속 중인 소켓 기준입니다.

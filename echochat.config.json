@@ -1,0 +1,7 @@
+{
+  "host": "127.0.0.1",
+  "port": 4310,
+  "plugins": ["history-memory", "router-echo"],
+  "historyCapacity": 200,
+  "messageMaxLength": 4000
+}
