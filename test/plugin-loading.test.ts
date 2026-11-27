@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import { PLUGIN_PACKAGES } from '../src/plugins/catalog.ts'
 import { builtinPluginNames, loadPlugin } from '../src/plugins/index.ts'
 import { startTestApp, testConfig, TestClient } from './helpers.ts'
 
@@ -50,6 +51,13 @@ test('a module without a factory default export is rejected', async () => {
     loadPlugin('./fixtures/not-a-plugin.ts', testConfig(), TEST_DIR),
     /must default-export a factory/,
   )
+})
+
+test('every packaged plugin name is also a built-in', () => {
+  const names = new Set(builtinPluginNames())
+  for (const pkg of PLUGIN_PACKAGES) {
+    assert.ok(names.has(pkg.name), `packaged plugin "${pkg.name}" has no built-in counterpart`)
+  }
 })
 
 test('a plugin without the router service fails boot', async () => {

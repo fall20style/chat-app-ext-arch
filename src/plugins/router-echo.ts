@@ -31,3 +31,6 @@ export function createEchoRouterPlugin(): Plugin {
     },
   }
 }
+
+/** Packaged entry point; see `pnpm pack:plugins`. */
+export default createEchoRouterPlugin

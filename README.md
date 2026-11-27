@@ -24,6 +24,7 @@ pnpm dev
 | --- | --- |
 | `pnpm start` | 클라이언트 번들 빌드 → 서버 실행 |
 | `pnpm dev` | esbuild watch + `node --watch` 서버 |
+| `pnpm pack:plugins` | 플러그인 zip을 `plugins_repo/`에 생성 |
 | `pnpm test` | 단위/통합 테스트 (실제 WebSocket 서버 사용) |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm check` | typecheck + test |
@@ -41,7 +42,9 @@ src/
     history-memory.ts    참여자별 인메모리 히스토리
     router-echo.ts       기본값: 보낸 사람에게 Echo 응답
     router-broadcast.ts  확장 예시: 다른 모든 참여자에게 전달
-    index.ts             내장 카탈로그 + 외부 모듈 로더
+    catalog.ts           배포 패키지 목록과 버전
+    package.ts           zip 매니페스트 검증 + 안전한 압축 해제 + 로드
+    index.ts             내장 카탈로그 + 모듈/zip 로더
   server/
     config.ts            echochat.config.json 검증
     server.ts            HTTP 정적 서빙 + WebSocket 세션/전달
@@ -50,6 +53,10 @@ src/
     main.ts              연결, 재연결, 렌더링
 public/
   index.html, styles.css
+plugins_repo/            pnpm pack:plugins가 만든 배포용 zip
+scripts/
+  pack-plugins.ts        플러그인 번들 + zip 생성
+  dev.ts                 개발 실행
 ```
 
 메시지가 흐르는 순서는 항상 같습니다.
@@ -132,6 +139,44 @@ export default function createMyRouter(): Plugin {
 경로는 설정 파일 위치 기준으로 해석됩니다. 외부 모듈은 타입 시스템 밖이므로 로더가 `name`/`apply` 모양을 검사하고,
 모양이 맞지 않으면 부팅 시점에 어떤 파일이 잘못됐는지 알려주며 실패합니다.
 
+### 플러그인 패키지 (zip)
+
+내장 플러그인은 배포 가능한 zip으로 묶어 `plugins_repo/`에 보관합니다.
+
+```sh
+pnpm pack:plugins
+```
+
+```
+plugins_repo/
+  history-memory-0.1.0.zip
+  router-echo-0.1.0.zip
+  router-broadcast-0.1.0.zip
+  README.md
+```
+
+각 zip은 esbuild로 번들된 단일 ESM 모듈이라 외부 의존성이 없습니다.
+
+| 파일 | 역할 |
+| --- | --- |
+| `plugin.json` | `name`, `version`, `entry`, `apiVersion` |
+| `plugin.mjs` | 번들된 플러그인 모듈 (기본 export = `(config) => Plugin`) |
+| `package.json` | 참고용 메타데이터 |
+| `README.md` | 패키지 설명 |
+
+zip을 그대로 설정에 넣으면 됩니다.
+
+```json
+"plugins": ["history-memory", "plugins_repo/router-echo-0.1.0.zip"]
+```
+
+- 경로는 설정 파일 위치 기준이며 절대 경로와 `file:` URL도 됩니다.
+- 첫 로드 시 `.echochat/plugins/<name>@<version>/`에 풀리고 그 디렉터리의 엔트리를 import합니다.
+- 로더는 `plugin.json`을 검증하고 API 버전 불일치, 엔트리 누락, `..` 경로(zip slip), 과대 압축을 부팅 시점에 거부합니다.
+- 패키지 목록과 버전은 `src/plugins/catalog.ts`에서 관리하며, 각 플러그인의 기본 export가 패키지 엔트리입니다.
+
+배포본을 쓰도록 바꿔도 동작은 같습니다. 내장 이름(`router-echo`)은 개발 편의를 위한 별칭입니다.
+
 ### 확장 지점
 
 - **다른 전달 규칙**: 방/채널 라우터, DM 라우터, 특정 사용자만 받는 라우터를 같은 `MessageRouter`로 구현
@@ -158,6 +203,7 @@ export default function createMyRouter(): Plugin {
 - 설정에 따라 전달 방식이 실제로 바뀌는지 (플러그인 교체 검증)
 - 커널의 의존성 검증, 중복 제공 거부, 실패 시 롤백, 역순 정리
 - 외부 플러그인 모듈 로딩과 잘못된 모듈 거부
+- zip 패키지 로딩, 매니페스트/API 버전 검증, zip slip 차단
 - 정적 파일 서빙과 경로 탈출 차단
 
 ## 알려진 한계

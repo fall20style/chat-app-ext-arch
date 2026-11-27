@@ -12,11 +12,13 @@
     "watch:client": "esbuild src/client/main.ts --bundle --format=esm --target=es2022 --outfile=public/app.js --watch",
     "dev": "node scripts/dev.ts",
     "start": "pnpm run build:client && node src/server/main.ts",
+    "pack:plugins": "node scripts/pack-plugins.ts",
     "test": "node --test test/",
     "typecheck": "tsc --noEmit",
     "check": "pnpm run typecheck && pnpm run test"
   },
   "dependencies": {
+    "fflate": "^0.8.3",
     "ws": "^8.23.0"
   },
   "devDependencies": {

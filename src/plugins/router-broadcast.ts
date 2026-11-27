@@ -21,3 +21,6 @@ export function createBroadcastRouterPlugin(): Plugin {
     },
   }
 }
+
+/** Packaged entry point; see `pnpm pack:plugins`. */
+export default createBroadcastRouterPlugin

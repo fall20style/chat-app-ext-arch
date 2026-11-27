@@ -7,6 +7,11 @@ export interface MemoryHistoryOptions {
   capacity: number
 }
 
+/** Configuration fields the packaged entry reads. */
+export interface MemoryHistoryConfig {
+  historyCapacity: number
+}
+
 /**
  * In-memory history provider.
  *
@@ -42,4 +47,9 @@ export function createMemoryHistoryPlugin(options: MemoryHistoryOptions): Plugin
       })
     },
   }
+}
+
+/** Packaged entry point; see `pnpm pack:plugins`. */
+export default function createPlugin(config: MemoryHistoryConfig): Plugin {
+  return createMemoryHistoryPlugin({ capacity: config.historyCapacity })
 }

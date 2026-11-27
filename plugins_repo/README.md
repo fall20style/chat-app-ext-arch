@@ -1,0 +1,29 @@
+# plugins_repo
+
+`pnpm pack:plugins`가 생성한 플러그인 패키지 모음입니다. 각 zip은 `plugin.json`과 번들된 `plugin.mjs`를
+담고 있어 별도 의존성 없이 로드됩니다.
+
+| 패키지 | 크기 |
+| --- | --- |
+| `history-memory-0.1.0.zip` | 1.8 KiB |
+| `router-echo-0.1.0.zip` | 1.7 KiB |
+| `router-broadcast-0.1.0.zip` | 1.6 KiB |
+
+## 사용
+
+`echochat.config.json`의 `plugins`에 zip 경로를 그대로 넣습니다.
+
+```json
+"plugins": ["history-memory", "plugins_repo/router-echo-0.1.0.zip"]
+```
+
+내장 이름(`router-echo`)과 zip 경로는 같은 플러그인을 가리키므로, 배포본을 쓰려면 경로로 바꾸면 됩니다.
+압축은 `.echochat/plugins/<name>@<version>/`에 풀립니다.
+
+## 다시 만들기
+
+```sh
+pnpm pack:plugins
+```
+
+패키지 목록과 버전은 `src/plugins/catalog.ts`에서 관리합니다. 이 파일은 생성물이므로 직접 수정하지 마세요.
