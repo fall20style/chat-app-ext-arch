@@ -1,6 +1,5 @@
 import { isAbsolute, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Plugin } from '../core/kernel.ts'
 import type { ChatConfig } from '../server/config.ts'
 import historyMemoryPlugin from './history-memory.ts'
 import {
@@ -8,6 +7,7 @@ import {
   isArchiveSpec,
   loadPluginPackage,
   readFactory,
+  type LoadedPlugin,
   type PluginFactory,
 } from './package.ts'
 import broadcastRouterPlugin from './router-broadcast.ts'
@@ -45,9 +45,13 @@ export function builtinPluginNames(): string[] {
  * @param baseDir Directory relative specs resolve against, normally the
  * directory holding `echochat.config.json`.
  */
-export async function loadPlugin(spec: string, config: ChatConfig, baseDir: string): Promise<Plugin> {
+export async function loadPlugin(
+  spec: string,
+  config: ChatConfig,
+  baseDir: string,
+): Promise<LoadedPlugin> {
   const builtin = BUILTINS[spec]
-  if (builtin) return builtin(config)
+  if (builtin) return { plugin: builtin(config) }
 
   if (isArchiveSpec(spec)) return loadPluginPackage(spec, config, baseDir)
 
@@ -58,7 +62,10 @@ export async function loadPlugin(spec: string, config: ChatConfig, baseDir: stri
     )
   }
 
-  const url = spec.startsWith('file:') ? spec : pathToFileURL(isAbsolute(spec) ? spec : resolve(baseDir, spec)).href
+  const url =
+    spec.startsWith('file:')
+      ? spec
+      : pathToFileURL(isAbsolute(spec) ? spec : resolve(baseDir, spec)).href
   let module: unknown
   try {
     module = await import(url)
@@ -66,7 +73,7 @@ export async function loadPlugin(spec: string, config: ChatConfig, baseDir: stri
     throw new Error(`Failed to import plugin module "${spec}": ${String(error)}`)
   }
 
-  return assertPlugin(readFactory(module, spec)(config), spec)
+  return { plugin: assertPlugin(readFactory(module, spec)(config), spec) }
 }
 
 function isModuleSpec(spec: string): boolean {

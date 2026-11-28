@@ -5,7 +5,7 @@ import { strFromU8, unzipSync } from 'fflate'
 import type { Plugin } from '../core/kernel.ts'
 import type { ChatConfig } from '../server/config.ts'
 
-/** Factory signature shared by built-in and packaged plugins. */
+/** Factory signature shared by built-in and packaged server plugins. */
 export type PluginFactory = (config: ChatConfig) => Plugin
 
 /** Manifest file every plugin archive must contain at its root. */
@@ -17,18 +17,51 @@ export const PACKAGE_API_VERSION = 1
 const MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
 const MAX_UNPACKED_BYTES = 16 * 1024 * 1024
 const MAX_ENTRIES = 200
+const MAX_STYLES = 20
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,63}$/
 const VERSION_PATTERN = /^\d+\.\d+\.\d+$/
-const ENTRY_PATTERN = /\.(mjs|js|ts)$/
+const MODULE_PATTERN = /\.(mjs|js|ts)$/
+const STYLE_PATTERN = /\.css$/
 
 /** Metadata read from `plugin.json` inside an archive. */
 export interface PluginPackageManifest {
   name: string
   version: string
   description?: string
-  /** Entry module inside the archive, e.g. `plugin.mjs`. */
-  entry: string
+  /** Server entry module inside the archive, e.g. `plugin.mjs`. */
+  entry?: string
+  /** Browser entry module inside the archive, e.g. `client.mjs`. */
+  client?: string
+  /** Stylesheets shipped for the client entry, e.g. `["client.css"]`. */
+  styles?: string[]
   apiVersion: number
+}
+
+/** One extracted plugin package. */
+export interface LoadedPackage {
+  manifest: PluginPackageManifest
+  /** Absolute directory the archive was extracted to. */
+  directory: string
+}
+
+/** Result of resolving one configured plugin spec. */
+export interface LoadedPlugin {
+  /** Server-side plugin; absent for client-only packages. */
+  plugin?: Plugin
+  /** Extracted package metadata; absent for built-ins and loose modules. */
+  package?: LoadedPackage
+}
+
+/** A client plugin package the server exposes to the browser. */
+export interface ClientPluginAsset {
+  name: string
+  version: string
+  /** Absolute directory the package was extracted to. */
+  directory: string
+  /** Browser entry relative to `directory`. */
+  entry: string
+  /** Stylesheets relative to `directory`. */
+  styles: readonly string[]
 }
 
 /** Options for loading an archive. */
@@ -45,13 +78,14 @@ export function isArchiveSpec(spec: string): boolean {
 /**
  * Load a plugin from a zip archive.
  *
- * The archive must contain `plugin.json` at its root. Files are extracted into
- * a cache directory named after the plugin and version, then the entry module
- * is imported. Unsafe paths, oversized archives, and unknown API versions are
- * rejected before anything is imported.
+ * The archive must contain `plugin.json` at its root and at least one of a
+ * server entry (`entry`) or a browser entry (`client`). Files are extracted
+ * into a cache directory named after the plugin and version. Unsafe paths,
+ * oversized archives, and unknown API versions are rejected before anything
+ * is imported.
  *
  * @param spec Archive path relative to `baseDir`, an absolute path, or a `file:` URL.
- * @param config Configuration handed to the plugin factory.
+ * @param config Configuration handed to the server plugin factory.
  * @param baseDir Directory relative specs resolve against.
  */
 export async function loadPluginPackage(
@@ -59,7 +93,7 @@ export async function loadPluginPackage(
   config: ChatConfig,
   baseDir: string,
   options: LoadPluginPackageOptions = {},
-): Promise<Plugin> {
+): Promise<LoadedPlugin> {
   const archivePath = resolveArchivePath(spec, baseDir)
   const cacheDir = options.cacheDir ?? join(baseDir, '.echochat', 'plugins')
 
@@ -91,8 +125,11 @@ export async function loadPluginPackage(
   }
   const manifest = parseManifest(readJson(manifestBytes, spec), spec)
 
-  if (!entries[manifest.entry]) {
-    throw new Error(`Plugin package "${spec}" does not contain its entry "${manifest.entry}"`)
+  const referenced = [manifest.entry, manifest.client, ...(manifest.styles ?? [])]
+  for (const path of referenced) {
+    if (path !== undefined && !entries[path]) {
+      throw new Error(`Plugin package "${spec}" does not contain "${path}"`)
+    }
   }
 
   const targetDir = join(cacheDir, `${manifest.name}@${manifest.version}`)
@@ -114,6 +151,9 @@ export async function loadPluginPackage(
     await writeFile(target, bytes)
   }
 
+  const loadedPackage: LoadedPackage = { manifest, directory: targetDir }
+  if (manifest.entry === undefined) return { package: loadedPackage }
+
   const moduleUrl = pathToFileURL(join(targetDir, manifest.entry)).href
   let module: unknown
   try {
@@ -121,13 +161,39 @@ export async function loadPluginPackage(
   } catch (error) {
     throw new Error(`Failed to import plugin entry from "${spec}": ${String(error)}`)
   }
-  return assertPlugin(readFactory(module, spec)(config), spec)
+  return {
+    plugin: assertPlugin(readFactory(module, spec)(config), spec),
+    package: loadedPackage,
+  }
+}
+
+/**
+ * Collect the client plugin packages that need to be served to browsers.
+ *
+ * @param loaded Packages resolved during boot, in config order.
+ */
+export function clientAssetsOf(loaded: readonly LoadedPlugin[]): ClientPluginAsset[] {
+  const assets: ClientPluginAsset[] = []
+  for (const item of loaded) {
+    const loadedPackage = item.package
+    const manifest = loadedPackage?.manifest
+    if (!loadedPackage || !manifest?.client) continue
+    assets.push({
+      name: manifest.name,
+      version: manifest.version,
+      directory: loadedPackage.directory,
+      entry: manifest.client,
+      styles: manifest.styles ?? [],
+    })
+  }
+  return assets
 }
 
 /**
  * Validate a manifest object.
  *
- * @throws when a field is missing, malformed, or targets another API version.
+ * @throws when a field is missing, malformed, names another API version, or
+ * when neither a server nor a client entry is present.
  */
 export function parseManifest(raw: unknown, source: string): PluginPackageManifest {
   if (typeof raw !== 'object' || raw === null) {
@@ -153,9 +219,10 @@ export function parseManifest(raw: unknown, source: string): PluginPackageManife
     )
   }
 
-  const entry = value['entry']
-  if (typeof entry !== 'string' || !isSafeRelativePath(entry) || !ENTRY_PATTERN.test(entry)) {
-    throw new Error(`Plugin package "${source}": "entry" must be a safe relative .mjs/.js/.ts path`)
+  const entry = readOptionalPath(value['entry'], 'entry', source, MODULE_PATTERN)
+  const client = readOptionalPath(value['client'], 'client', source, MODULE_PATTERN)
+  if (entry === undefined && client === undefined) {
+    throw new Error(`Plugin package "${source}" must declare "entry", "client", or both`)
   }
 
   const description = value['description']
@@ -163,9 +230,27 @@ export function parseManifest(raw: unknown, source: string): PluginPackageManife
     throw new Error(`Plugin package "${source}": "description" must be a string`)
   }
 
-  return description === undefined
-    ? { name, version, entry, apiVersion: PACKAGE_API_VERSION }
-    : { name, version, description, entry, apiVersion: PACKAGE_API_VERSION }
+  const manifest: PluginPackageManifest = { name, version, apiVersion: PACKAGE_API_VERSION }
+  if (description !== undefined) manifest.description = description
+  if (entry !== undefined) manifest.entry = entry
+  if (client !== undefined) manifest.client = client
+
+  const styles = value['styles']
+  if (styles !== undefined) {
+    if (!Array.isArray(styles) || styles.length === 0 || styles.length > MAX_STYLES) {
+      throw new Error(`Plugin package "${source}": "styles" must be an array of 1-${MAX_STYLES} paths`)
+    }
+    manifest.styles = styles.map((style, index) => {
+      if (typeof style !== 'string' || !isSafeRelativePath(style) || !STYLE_PATTERN.test(style)) {
+        throw new Error(
+          `Plugin package "${source}": "styles[${index}]" must be a safe relative .css path`,
+        )
+      }
+      return style
+    })
+  }
+
+  return manifest
 }
 
 /** Read the factory from a plugin module's default export. */
@@ -206,6 +291,19 @@ function readJson(bytes: Uint8Array, spec: string): unknown {
   } catch (error) {
     throw new Error(`Plugin package "${spec}": ${MANIFEST_FILE} is not valid JSON: ${String(error)}`)
   }
+}
+
+function readOptionalPath(
+  value: unknown,
+  field: string,
+  source: string,
+  pattern: RegExp,
+): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !isSafeRelativePath(value) || !pattern.test(value)) {
+    throw new Error(`Plugin package "${source}": "${field}" must be a safe relative module path`)
+  }
+  return value
 }
 
 function isSafeRelativePath(path: string): boolean {

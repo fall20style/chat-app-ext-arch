@@ -2,15 +2,20 @@
  * Metadata for one distributable plugin package.
  *
  * `pnpm pack:plugins` bundles each entry into a self-contained ESM module and
- * writes `plugins_repo/<name>-<version>.zip`.
+ * writes `plugins_repo/<name>-<version>.zip`. A package may ship a server
+ * plugin (`entry`), a browser plugin (`client`), or both.
  */
 export interface PluginPackage {
   /** Runtime plugin name; must match the built-in catalog when one exists. */
   name: string
   version: string
   description: string
-  /** Source entry, relative to the project root. */
-  entry: string
+  /** Server entry, relative to the project root. */
+  entry?: string
+  /** Browser entry, relative to the project root. */
+  client?: string
+  /** Stylesheets shipped with the client entry, relative to the project root. */
+  styles?: readonly string[]
 }
 
 /** Packages published into `plugins_repo/`. */
@@ -32,5 +37,12 @@ export const PLUGIN_PACKAGES: readonly PluginPackage[] = [
     version: '0.1.0',
     description: '보낸 사람을 제외한 모든 접속자에게 메시지를 전달합니다.',
     entry: 'src/plugins/router-broadcast.ts',
+  },
+  {
+    name: 'friends-list',
+    version: '0.1.0',
+    description: '접속 중인 친구 목록을 좌/우 도크에 붙이는 클라이언트 플러그인입니다.',
+    client: 'src/plugins/friends-list.client.ts',
+    styles: ['src/plugins/friends-list.client.css'],
   },
 ]

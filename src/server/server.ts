@@ -14,6 +14,7 @@ import {
 } from '../core/protocol.ts'
 import type { HistoryStore, MessageRouter } from '../core/services.ts'
 import type { InboxEntry, Member } from '../core/types.ts'
+import type { ClientPluginAsset } from '../plugins/package.ts'
 
 export interface ChatServerOptions {
   kernel: Kernel
@@ -24,6 +25,8 @@ export interface ChatServerOptions {
   port: number
   messageMaxLength: number
   logger: Logger
+  /** Client plugin packages to expose under `/plugins/`. */
+  clientPlugins?: readonly ClientPluginAsset[]
 }
 
 /** A started server; `close` releases the port and all connections. */
@@ -43,12 +46,14 @@ interface Session {
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
   '.ico': 'image/x-icon',
 }
 
+const CLIENT_PLUGIN_ROUTE = '/plugins/'
 const HEARTBEAT_MS = 30_000
 const NAME_MAX_LENGTH = 24
 const PARTICIPANT_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/
@@ -66,6 +71,17 @@ export async function startChatServer(options: ChatServerOptions): Promise<Runni
   const router: MessageRouter = kernel.get('router')
   const sessions = new Map<string, Session>()
   const publicDir = resolve(options.publicDir)
+  const clientPlugins = options.clientPlugins ?? []
+  const clientPluginIndex = JSON.stringify(
+    clientPlugins.map((asset) => ({
+      name: asset.name,
+      version: asset.version,
+      module: `${CLIENT_PLUGIN_ROUTE}${asset.name}@${asset.version}/${asset.entry}`,
+      styles: asset.styles.map(
+        (style) => `${CLIENT_PLUGIN_ROUTE}${asset.name}@${asset.version}/${style}`,
+      ),
+    })),
+  )
 
   const httpServer = createServer((request, response) => {
     void serveStatic(request, response)
@@ -207,30 +223,77 @@ export async function startChatServer(options: ChatServerOptions): Promise<Runni
       return
     }
 
-    let relative: string
+    let pathname: string
     try {
       const url = new URL(request.url ?? '/', 'http://localhost')
-      relative = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname).slice(1)
+      pathname = decodeURIComponent(url.pathname)
     } catch {
-      response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }).end('Bad request')
+      respondText(response, 400, 'Bad request')
       return
     }
 
+    if (pathname === `${CLIENT_PLUGIN_ROUTE}index.json`) {
+      respondJson(request, response, clientPluginIndex)
+      return
+    }
+    if (pathname.startsWith(CLIENT_PLUGIN_ROUTE)) {
+      await serveClientPluginFile(request, response, pathname)
+      return
+    }
+
+    const relative = pathname === '/' ? 'index.html' : pathname.slice(1)
     const target = resolve(publicDir, relative)
     if (target !== publicDir && !target.startsWith(publicDir + sep)) {
-      response.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }).end('Forbidden')
+      respondText(response, 403, 'Forbidden')
+      return
+    }
+    await sendFile(request, response, target)
+  }
+
+  async function serveClientPluginFile(
+    request: IncomingMessage,
+    response: ServerResponse,
+    pathname: string,
+  ): Promise<void> {
+    const rest = pathname.slice(CLIENT_PLUGIN_ROUTE.length)
+    const separator = rest.indexOf('/')
+    if (separator <= 0 || separator === rest.length - 1) {
+      respondText(response, 404, 'Not found')
       return
     }
 
+    const id = rest.slice(0, separator)
+    const relative = rest.slice(separator + 1)
+    const asset = clientPlugins.find(
+      (candidate) => `${candidate.name}@${candidate.version}` === id,
+    )
+    if (!asset) {
+      respondText(response, 404, 'Not found')
+      return
+    }
+
+    const target = resolve(asset.directory, relative)
+    if (target !== asset.directory && !target.startsWith(asset.directory + sep)) {
+      respondText(response, 403, 'Forbidden')
+      return
+    }
+    await sendFile(request, response, target)
+  }
+
+  async function sendFile(
+    request: IncomingMessage,
+    response: ServerResponse,
+    target: string,
+  ): Promise<void> {
     let body: Buffer
     try {
       body = await readFile(target)
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
       if (code !== 'ENOENT' && code !== 'EISDIR') {
-        logger.log('warn', `static read failed for ${relative}: ${String(error)}`)
+        logger.log('warn', `file read failed for ${target}: ${String(error)}`)
       }
-      response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Not found')
+      respondText(response, 404, 'Not found')
       return
     }
 
@@ -289,6 +352,19 @@ export async function startChatServer(options: ChatServerOptions): Promise<Runni
   }
 
   return { url, close }
+}
+
+function respondText(response: ServerResponse, status: number, text: string): void {
+  response.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' }).end(text)
+}
+
+function respondJson(request: IncomingMessage, response: ServerResponse, body: string): void {
+  response.writeHead(200, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'cache-control': 'no-store',
+  })
+  response.end(request.method === 'HEAD' ? undefined : body)
 }
 
 function sanitizeParticipant(value: string | null): string | undefined {

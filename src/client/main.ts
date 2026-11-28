@@ -1,5 +1,8 @@
+import type { ChatClientApi } from '../core/client-plugin.ts'
 import type { ClientFrame, ServerFrame } from '../core/protocol.ts'
 import type { InboxEntry, Member } from '../core/types.ts'
+import { createDockHost } from './docks.ts'
+import { loadClientPlugins } from './plugins.ts'
 
 const IDENTITY_KEY = 'echochat.participant'
 const NAME_KEY = 'echochat.name'
@@ -20,6 +23,8 @@ interface Elements {
   composer: HTMLFormElement
   input: HTMLTextAreaElement
   send: HTMLButtonElement
+  dockLeft: HTMLElement
+  dockRight: HTMLElement
 }
 
 interface Identity {
@@ -45,6 +50,8 @@ const elements = {
   composer: required<HTMLFormElement>('composer'),
   input: required<HTMLTextAreaElement>('input'),
   send: required<HTMLButtonElement>('send'),
+  dockLeft: required<HTMLElement>('dock-left'),
+  dockRight: required<HTMLElement>('dock-right'),
 } satisfies Elements
 
 const state: State = {
@@ -66,6 +73,21 @@ let reconnectTimer: number | undefined
 let shuttingDown = false
 let noticeTimer: number | undefined
 
+const memberListeners = new Set<(members: readonly Member[]) => void>()
+const docks = createDockHost({ left: elements.dockLeft, right: elements.dockRight })
+
+const clientApi: ChatClientApi = {
+  getSelf: () => state.self,
+  getMembers: () => state.members,
+  onMembers(listener) {
+    memberListeners.add(listener)
+    return () => {
+      memberListeners.delete(listener)
+    }
+  },
+  mountPanel: (options) => docks.mountPanel(options),
+}
+
 function required<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id)
   if (!element) throw new Error(`missing element #${id}`)
@@ -74,15 +96,32 @@ function required<T extends HTMLElement>(id: string): T {
 
 function loadIdentity(): Identity {
   const params = new URLSearchParams(location.search)
-  const participant = readStored(IDENTITY_KEY) ?? createId()
-  writeStored(IDENTITY_KEY, participant)
+  const participant = readSession(IDENTITY_KEY) ?? createId()
+  writeSession(IDENTITY_KEY, participant)
 
   const fromUrl = params.get('name')?.trim().slice(0, NAME_MAX_LENGTH)
   const stored = readStored(NAME_KEY)
   const name = fromUrl && fromUrl.length > 0 ? fromUrl : stored && stored.length > 0 ? stored : '나'
-  writeStored(NAME_KEY, name)
+  // A per-tab `?name=` must not overwrite the name other tabs use by default.
+  if (!fromUrl) writeStored(NAME_KEY, name)
 
   return { participant, name }
+}
+
+function readSession(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writeSession(key: string, value: string): void {
+  try {
+    sessionStorage.setItem(key, value)
+  } catch {
+    // Private-mode storage failures must not block chatting.
+  }
 }
 
 function readStored(key: string): string | null {
@@ -162,6 +201,7 @@ function handleFrame(frame: ServerFrame): void {
       elements.routerName.textContent = frame.router
       elements.input.maxLength = frame.limits.maxTextLength
       renderMembers()
+      notifyMembers()
       renderHistory(frame.history)
       return
     }
@@ -172,6 +212,7 @@ function handleFrame(frame: ServerFrame): void {
     case 'members': {
       state.members = frame.members
       renderMembers()
+      notifyMembers()
       return
     }
     case 'error': {
@@ -205,6 +246,10 @@ function renderMembers(): void {
     return item
   })
   elements.members.replaceChildren(...items)
+}
+
+function notifyMembers(): void {
+  for (const listener of memberListeners) listener(state.members)
 }
 
 function renderHistory(history: InboxEntry[]): void {
@@ -321,3 +366,4 @@ setStatus('connecting')
 renderMembers()
 updateSendState()
 connect()
+void loadClientPlugins(clientApi)

@@ -3,6 +3,7 @@ import { Kernel } from '../src/core/kernel.ts'
 import type { Logger } from '../src/core/logger.ts'
 import type { ClientFrame, ServerFrame } from '../src/core/protocol.ts'
 import { loadPlugin } from '../src/plugins/index.ts'
+import { clientAssetsOf, type LoadedPlugin } from '../src/plugins/package.ts'
 import type { ChatConfig } from '../src/server/config.ts'
 import { startChatServer, type RunningChatServer } from '../src/server/server.ts'
 
@@ -34,8 +35,12 @@ export interface TestApp {
 /** Boot the real server on an ephemeral port using the configured plugins. */
 export async function startTestApp(config: ChatConfig, baseDir = TEST_DIR): Promise<TestApp> {
   const kernel = new Kernel(silentLogger)
+  const loaded: LoadedPlugin[] = []
   for (const spec of config.plugins) {
-    await kernel.use(await loadPlugin(spec, config, baseDir))
+    loaded.push(await loadPlugin(spec, config, baseDir))
+  }
+  for (const item of loaded) {
+    if (item.plugin) await kernel.use(item.plugin)
   }
   const server = await startChatServer({
     kernel,
@@ -44,6 +49,7 @@ export async function startTestApp(config: ChatConfig, baseDir = TEST_DIR): Prom
     port: config.port,
     messageMaxLength: config.messageMaxLength,
     logger: silentLogger,
+    clientPlugins: clientAssetsOf(loaded),
   })
   return {
     server,

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { Kernel } from '../core/kernel.ts'
 import { createConsoleLogger } from '../core/logger.ts'
 import { loadPlugin } from '../plugins/index.ts'
+import { clientAssetsOf, type LoadedPlugin } from '../plugins/package.ts'
 import { loadConfig } from './config.ts'
 import { startChatServer } from './server.ts'
 
@@ -16,9 +17,14 @@ async function main(): Promise<void> {
   const baseDir = dirname(CONFIG_PATH)
 
   const kernel = new Kernel(logger)
+  const loaded: LoadedPlugin[] = []
   for (const spec of config.plugins) {
-    await kernel.use(await loadPlugin(spec, config, baseDir))
+    loaded.push(await loadPlugin(spec, config, baseDir))
   }
+  for (const item of loaded) {
+    if (item.plugin) await kernel.use(item.plugin)
+  }
+  const clientPlugins = clientAssetsOf(loaded)
 
   const server = await startChatServer({
     kernel,
@@ -27,8 +33,10 @@ async function main(): Promise<void> {
     port: config.port,
     messageMaxLength: config.messageMaxLength,
     logger,
+    clientPlugins,
   })
   logger.log('info', `plugins: ${config.plugins.join(', ')}`)
+  logger.log('info', `client plugins: ${clientPlugins.map((entry) => entry.name).join(', ') || 'none'}`)
   logger.log('info', `open ${server.url} in your browser`)
 
   let shuttingDown = false

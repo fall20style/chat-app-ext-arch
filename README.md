@@ -1,11 +1,12 @@
 # EchoChat
 
 TypeScript로 만든 채팅 앱입니다. 지금은 **혼자 메시지를 보내면 Echo가 같은 내용을 돌려주는** 1인 모드로 동작하고,
-같은 서버를 **라우터 플러그인 교체만으로** 여러 명 채팅으로 바꿀 수 있게 설계했습니다.
+같은 서버를 **라우터 플러그인 교체만으로** 여러 명 채팅으로 바꿀 수 있게 설계했습니다. 친구 목록 패널도
+**클라이언트 플러그인 zip**으로 추가되어 좌/우 도크에 붙습니다.
 
 - 서버: Node.js + `ws` (WebSocket), 별도 빌드 없이 TypeScript를 그대로 실행
 - 클라이언트: TypeScript + DOM, esbuild로 번들
-- 의존성: `ws` 하나 (+ 개발용 `typescript`, `esbuild`)
+- 의존성: `ws`, `fflate` (+ 개발용 `typescript`, `esbuild`)
 
 ## 실행
 
@@ -38,19 +39,24 @@ src/
     services.ts          ServiceMap + MessageRouter / HistoryStore 인터페이스
     kernel.ts            플러그인 커널 (effect, provide, get, dispose)
     protocol.ts          WebSocket 프레임 검증
+    client-plugin.ts     클라이언트 플러그인 API (mountPanel, onMembers)
   plugins/
     history-memory.ts    참여자별 인메모리 히스토리
     router-echo.ts       기본값: 보낸 사람에게 Echo 응답
     router-broadcast.ts  확장 예시: 다른 모든 참여자에게 전달
+    friends-list.client.ts   친구 목록 패널 (브라우저 엔트리)
+    friends-list.client.css  패널 스타일
     catalog.ts           배포 패키지 목록과 버전
     package.ts           zip 매니페스트 검증 + 안전한 압축 해제 + 로드
     index.ts             내장 카탈로그 + 모듈/zip 로더
   server/
     config.ts            echochat.config.json 검증
-    server.ts            HTTP 정적 서빙 + WebSocket 세션/전달
+    server.ts            HTTP 정적 서빙 + WebSocket 세션/전달 + 플러그인 자산
     main.ts              부트스트랩
   client/
     main.ts              연결, 재연결, 렌더링
+    docks.ts             좌/우 도크와 패널 위치 기억
+    plugins.ts           클라이언트 플러그인 로더
 public/
   index.html, styles.css
 plugins_repo/            pnpm pack:plugins가 만든 배포용 zip
@@ -81,7 +87,7 @@ scripts/
 {
   "host": "127.0.0.1",
   "port": 4310,
-  "plugins": ["history-memory", "router-echo"],
+  "plugins": ["history-memory", "router-echo", "plugins_repo/friends-list-0.1.0.zip"],
   "historyCapacity": 200,
   "messageMaxLength": 4000
 }
@@ -90,11 +96,13 @@ scripts/
 여러 명 채팅으로 전환:
 
 ```json
-"plugins": ["history-memory", "router-broadcast"]
+"plugins": ["history-memory", "router-broadcast", "plugins_repo/friends-list-0.1.0.zip"]
 ```
 
 서버를 다시 시작하고 브라우저 탭을 두 개 열면(`http://127.0.0.1:4310?name=앨리스`, `...?name=밥`)
 서로의 메시지가 `broadcast`로 도착합니다. 같은 설정으로 Echo 응답은 사라집니다.
+
+`friends-list` zip을 빼면 친구 패널만 사라지고 채팅은 그대로 동작합니다. UI 확장도 설정만으로 켜고 끌 수 있습니다.
 
 ### 내장 플러그인
 
@@ -105,6 +113,7 @@ scripts/
 | `router-broadcast` | `router` | 보낸 사람을 제외한 모든 접속자에게 전달 |
 
 정확히 하나의 플러그인이 `router`를 제공해야 하며, 없으면 부팅이 실패합니다.
+친구 목록은 서버 서비스가 없는 **클라이언트 전용 패키지**라 내장 이름 없이 zip으로만 배포합니다.
 
 ### 외부 플러그인 파일
 
@@ -152,15 +161,19 @@ plugins_repo/
   history-memory-0.1.0.zip
   router-echo-0.1.0.zip
   router-broadcast-0.1.0.zip
+  friends-list-0.1.0.zip
   README.md
 ```
 
-각 zip은 esbuild로 번들된 단일 ESM 모듈이라 외부 의존성이 없습니다.
+각 zip은 esbuild로 번들된 ESM 모듈이라 외부 의존성이 없습니다. 서버 플러그인은 `plugin.mjs`,
+클라이언트 플러그인은 `client.mjs`와 CSS를 담습니다.
 
 | 파일 | 역할 |
 | --- | --- |
-| `plugin.json` | `name`, `version`, `entry`, `apiVersion` |
-| `plugin.mjs` | 번들된 플러그인 모듈 (기본 export = `(config) => Plugin`) |
+| `plugin.json` | `name`, `version`, `entry`/`client`, `styles`, `apiVersion` |
+| `plugin.mjs` | 서버 엔트리 (기본 export = `(config) => Plugin`) |
+| `client.mjs` | 브라우저 엔트리 (기본 export = `(api) => void`) |
+| `*.css` | 클라이언트 패널 스타일 |
 | `package.json` | 참고용 메타데이터 |
 | `README.md` | 패키지 설명 |
 
@@ -177,6 +190,50 @@ zip을 그대로 설정에 넣으면 됩니다.
 
 배포본을 쓰도록 바꿔도 동작은 같습니다. 내장 이름(`router-echo`)은 개발 편의를 위한 별칭입니다.
 
+### 친구 목록 (클라이언트 플러그인)
+
+`friends-list-0.1.0.zip`은 서버 서비스 없이 브라우저 UI만 확장합니다.
+
+```json
+"plugins": ["history-memory", "router-echo", "plugins_repo/friends-list-0.1.0.zip"]
+```
+
+- 접속 중인 참여자를 이름으로 검색하고, 자기 자신을 표시합니다.
+- 패널 헤더의 `⇄` 버튼으로 왼쪽/오른쪽 도크를 바꿉니다. 선택은 `localStorage`에 패널 id별로 기억됩니다.
+- 참여자가 접속/해제되면 서버의 `members` 프레임을 받아 목록이 즉시 갱신됩니다.
+- zip을 빼면 패널만 사라지고 채팅·히스토리·라우팅은 그대로입니다.
+
+동작 방식:
+
+1. 서버가 부팅 시 zip을 `.echochat/plugins/<name>@<version>/`에 풀고 클라이언트 자산을 수집합니다.
+2. 브라우저가 `/plugins/index.json`에서 `{ name, version, module, styles }` 목록을 읽습니다.
+3. 모듈을 동적 import하고 CSS를 주입한 뒤, 기본 export인 설치 함수를 `ChatClientApi`로 호출합니다.
+
+클라이언트 플러그인의 기본 export 계약:
+
+```ts
+import type { ChatClientApi } from './src/core/client-plugin.ts'
+
+export default function install(api: ChatClientApi): void {
+  api.mountPanel({
+    id: 'my-panel',
+    title: '내 패널',
+    side: 'right', // 기억된 위치가 있으면 그 값이 우선
+    render(body) {
+      const draw = (): void => {
+        body.textContent = `${api.getMembers().length}명 접속 중`
+      }
+      const unsubscribe = api.onMembers(draw)
+      draw()
+      return unsubscribe
+    },
+  })
+}
+```
+
+`render`가 반환한 함수는 패널이 제거될 때 구독 정리에 사용됩니다. 서버는 패키지 디렉터리 밖으로
+벗어나는 요청을 403으로 거부하므로, zip에 선언된 `client`/`styles`만 서빙됩니다.
+
 ### 확장 지점
 
 - **다른 전달 규칙**: 방/채널 라우터, DM 라우터, 특정 사용자만 받는 라우터를 같은 `MessageRouter`로 구현
@@ -186,8 +243,11 @@ zip을 그대로 설정에 넣으면 됩니다.
 
 ## 동작 세부
 
-- 참여자 id는 브라우저 `localStorage`에 저장되어 재연결해도 유지됩니다. 같은 id로 다시 접속하면
-  이전 소켓은 교체되고, 받았던 메시지가 히스토리에서 재생됩니다.
+- 참여자 id는 탭별 `sessionStorage`에 저장됩니다. 새 탭은 새 참여자로 접속하므로 `?name=`만 바꿔
+  두 사용자를 흉내 낼 수 있습니다. 같은 탭에서 재연결하면 id가 유지되어 받았던 메시지가 재생됩니다.
+- 표시 이름은 `localStorage`에 저장되고, `?name=`은 그 탭에서만 우선합니다 (저장된 기본 이름은 덮어쓰지 않음).
+- 클라이언트 플러그인은 `/plugins/index.json` 목록을 읽어 동적 import하며, 모듈 로드나 설치가 실패하면
+  해당 패널만 건너뛰고 채팅은 계속 동작합니다.
 - 연결이 끊기면 0.6초부터 최대 8초까지 지수 백오프로 재연결합니다.
 - 서버는 WebSocket 경계에서 프레임을 검증합니다: JSON 여부, `type`, 문자열 길이(설정값), 공백-only 거부.
   거부 사유는 `error` 프레임의 코드(`invalid_frame`, `message_rejected`, `route_failed`)로 전달됩니다.
@@ -204,6 +264,7 @@ zip을 그대로 설정에 넣으면 됩니다.
 - 커널의 의존성 검증, 중복 제공 거부, 실패 시 롤백, 역순 정리
 - 외부 플러그인 모듈 로딩과 잘못된 모듈 거부
 - zip 패키지 로딩, 매니페스트/API 버전 검증, zip slip 차단
+- 클라이언트 전용 zip 로딩, `/plugins/index.json`·모듈·CSS 서빙, 플러그인 경로 탈출 차단
 - 정적 파일 서빙과 경로 탈출 차단
 
 ## 알려진 한계

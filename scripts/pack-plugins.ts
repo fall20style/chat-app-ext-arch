@@ -1,5 +1,5 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { strToU8, zipSync } from 'fflate'
@@ -10,14 +10,23 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const OUT_DIR = join(ROOT, 'plugins_repo')
 const WORK_DIR = join(ROOT, '.echochat', 'pack')
 
+const SERVER_BUNDLE = 'plugin.mjs'
+const CLIENT_BUNDLE = 'client.mjs'
+
 interface BuiltPackage {
   fileName: string
   bytes: number
+  hasServer: boolean
+  hasClient: boolean
 }
 
 /**
  * Bundle every catalog entry into a self-contained ESM module and write one
  * zip per plugin into `plugins_repo/`.
+ *
+ * Server entries build for Node and become `plugin.mjs`; browser entries build
+ * for the browser and become `client.mjs`. Stylesheets are copied beside the
+ * client bundle and listed in `plugin.json`.
  */
 async function main(): Promise<void> {
   await mkdir(OUT_DIR, { recursive: true })
@@ -25,30 +34,59 @@ async function main(): Promise<void> {
 
   const built: BuiltPackage[] = []
   for (const pkg of PLUGIN_PACKAGES) {
-    const outfile = join(WORK_DIR, pkg.name, 'plugin.mjs')
-    await build({
-      entryPoints: [join(ROOT, pkg.entry)],
-      outfile,
-      bundle: true,
-      format: 'esm',
-      platform: 'node',
-      target: 'node24',
-      legalComments: 'none',
-      logLevel: 'warning',
-    })
+    const workDir = join(WORK_DIR, pkg.name)
+    const files: Record<string, Uint8Array> = {}
 
+    if (pkg.entry) {
+      const outfile = join(workDir, SERVER_BUNDLE)
+      await build({
+        entryPoints: [join(ROOT, pkg.entry)],
+        outfile,
+        bundle: true,
+        format: 'esm',
+        platform: 'node',
+        target: 'node24',
+        legalComments: 'none',
+        logLevel: 'warning',
+      })
+      files[SERVER_BUNDLE] = await readFile(outfile)
+    }
+
+    if (pkg.client) {
+      const outfile = join(workDir, CLIENT_BUNDLE)
+      await build({
+        entryPoints: [join(ROOT, pkg.client)],
+        outfile,
+        bundle: true,
+        format: 'esm',
+        platform: 'browser',
+        target: 'es2022',
+        legalComments: 'none',
+        logLevel: 'warning',
+      })
+      files[CLIENT_BUNDLE] = await readFile(outfile)
+    }
+
+    const styleNames = await copyStyles(pkg, workDir, files)
     const fileName = `${pkg.name}-${pkg.version}.zip`
+    const manifest = manifestFor(pkg, styleNames)
+
     const archive = zipSync(
       {
-        'plugin.json': strToU8(`${JSON.stringify(manifestFor(pkg), null, 2)}\n`),
-        'package.json': strToU8(`${JSON.stringify(packageJsonFor(pkg), null, 2)}\n`),
-        'plugin.mjs': await readFile(outfile),
-        'README.md': strToU8(packageReadme(pkg, fileName)),
+        'plugin.json': strToU8(`${JSON.stringify(manifest, null, 2)}\n`),
+        'package.json': strToU8(`${JSON.stringify(packageJsonFor(pkg, manifest), null, 2)}\n`),
+        ...files,
+        'README.md': strToU8(packageReadme(pkg, fileName, manifest)),
       },
       { level: 9 },
     )
     await writeFile(join(OUT_DIR, fileName), archive)
-    built.push({ fileName, bytes: archive.byteLength })
+    built.push({
+      fileName,
+      bytes: archive.byteLength,
+      hasServer: pkg.entry !== undefined,
+      hasClient: pkg.client !== undefined,
+    })
     console.log(`packed ${fileName} (${formatBytes(archive.byteLength)})`)
   }
 
@@ -57,27 +95,87 @@ async function main(): Promise<void> {
   console.log(`wrote ${built.length} package(s) to plugins_repo/`)
 }
 
-function manifestFor(pkg: PluginPackage): Record<string, unknown> {
-  return {
+/** Copy each declared stylesheet into the archive under its file name. */
+async function copyStyles(
+  pkg: PluginPackage,
+  workDir: string,
+  files: Record<string, Uint8Array>,
+): Promise<string[]> {
+  const names: string[] = []
+  for (const source of pkg.styles ?? []) {
+    const name = basename(source)
+    if (names.includes(name)) {
+      throw new Error(`plugin "${pkg.name}" declares two stylesheets named "${name}"`)
+    }
+    const bytes = await readFile(join(ROOT, source))
+    await mkdir(workDir, { recursive: true })
+    await writeFile(join(workDir, name), bytes)
+    files[name] = bytes
+    names.push(name)
+  }
+  return names
+}
+
+function manifestFor(pkg: PluginPackage, styleNames: readonly string[]): Record<string, unknown> {
+  const manifest: Record<string, unknown> = {
     name: pkg.name,
     version: pkg.version,
     description: pkg.description,
-    entry: 'plugin.mjs',
     apiVersion: PACKAGE_API_VERSION,
   }
+  if (pkg.entry) manifest['entry'] = SERVER_BUNDLE
+  if (pkg.client) manifest['client'] = CLIENT_BUNDLE
+  if (styleNames.length > 0) manifest['styles'] = [...styleNames]
+  return manifest
 }
 
-function packageJsonFor(pkg: PluginPackage): Record<string, unknown> {
-  return {
+function packageJsonFor(pkg: PluginPackage, manifest: Record<string, unknown>): Record<string, unknown> {
+  const packageJson: Record<string, unknown> = {
     name: `@echochat/plugin-${pkg.name}`,
     version: pkg.version,
     description: pkg.description,
     type: 'module',
-    main: 'plugin.mjs',
   }
+  if (manifest['entry'] === SERVER_BUNDLE) packageJson['main'] = SERVER_BUNDLE
+  if (manifest['client'] === CLIENT_BUNDLE) packageJson['browser'] = CLIENT_BUNDLE
+  return packageJson
 }
 
-function packageReadme(pkg: PluginPackage, fileName: string): string {
+function packageReadme(
+  pkg: PluginPackage,
+  fileName: string,
+  manifest: Record<string, unknown>,
+): string {
+  const rows = [
+    '| `plugin.json` | 이름, 버전, 엔트리, API 버전 |',
+    '| `package.json` | 참고용 패키지 메타데이터 |',
+    '| `README.md` | 이 문서 |',
+  ]
+  if (manifest['entry'] === SERVER_BUNDLE) {
+    rows.push('| `plugin.mjs` | 서버용 esbuild ESM 번들 |')
+  }
+  if (manifest['client'] === CLIENT_BUNDLE) {
+    rows.push('| `client.mjs` | 브라우저용 esbuild ESM 번들 |')
+  }
+  for (const style of (manifest['styles'] as string[] | undefined) ?? []) {
+    rows.push(`| \`${style}\` | 클라이언트 패널 스타일시트 |`)
+  }
+
+  const sections: string[] = []
+  if (manifest['entry'] === SERVER_BUNDLE) {
+    sections.push(`## 서버 계약
+
+기본 export는 \`(config) => Plugin\` 팩토리입니다. \`apply(context)\`에서 필요한 서비스를
+\`context.provide\`로 등록하고, \`context.effect\`로 등록한 정리는 플러그인 해제 시 역순으로 실행됩니다.`)
+  }
+  if (manifest['client'] === CLIENT_BUNDLE) {
+    sections.push(`## 클라이언트 계약
+
+\`client.mjs\`의 기본 export는 \`(api) => void\` 설치 함수입니다. \`api.mountPanel({ id, title, side, render })\`로
+좌/우 도크에 패널을 붙이고, \`api.onMembers(listener)\`로 접속자 변경을 구독합니다. 도크 버튼으로 위치를
+바꾸면 브라우저에 기억됩니다.`)
+  }
+
   return `# ${pkg.name} ${pkg.version}
 
 ${pkg.description}
@@ -91,37 +189,35 @@ ${pkg.description}
 \`\`\`
 
 첫 실행 시 압축이 풀려 \`.echochat/plugins/${pkg.name}@${pkg.version}/\`에서 로드됩니다.
+클라이언트 엔트리는 서버가 \`/plugins/${pkg.name}@${pkg.version}/\`로 서빙합니다.
 
 ## 내용
 
 | 파일 | 설명 |
 | --- | --- |
-| \`plugin.json\` | 이름, 버전, 엔트리, API 버전 |
-| \`plugin.mjs\` | esbuild로 번들된 ESM 모듈 |
-| \`package.json\` | 참고용 패키지 메타데이터 |
-| \`README.md\` | 이 문서 |
+${rows.join('\n')}
 
-## 계약
-
-기본 export는 \`(config) => Plugin\` 팩토리입니다. \`apply(context)\`에서 필요한 서비스를
-\`context.provide\`로 등록하고, \`context.effect\`로 등록한 정리는 플러그인 해제 시 역순으로 실행됩니다.
+${sections.join('\n\n')}
 
 - API 버전: ${PACKAGE_API_VERSION}
-- 런타임: Node.js 24 이상 (ESM)
+- 런타임: Node.js 24 이상 (서버), 최신 브라우저 (클라이언트)
 `
 }
 
 function indexReadme(built: readonly BuiltPackage[]): string {
   const rows = built
-    .map((entry) => `| \`${entry.fileName}\` | ${formatBytes(entry.bytes)} |`)
+    .map((entry) => {
+      const kind = entry.hasServer && entry.hasClient ? '서버 + 클라이언트' : entry.hasClient ? '클라이언트' : '서버'
+      return `| \`${entry.fileName}\` | ${kind} | ${formatBytes(entry.bytes)} |`
+    })
     .join('\n')
   return `# plugins_repo
 
-\`pnpm pack:plugins\`가 생성한 플러그인 패키지 모음입니다. 각 zip은 \`plugin.json\`과 번들된 \`plugin.mjs\`를
+\`pnpm pack:plugins\`가 생성한 플러그인 패키지 모음입니다. 각 zip은 \`plugin.json\`과 번들된 ESM 모듈을
 담고 있어 별도 의존성 없이 로드됩니다.
 
-| 패키지 | 크기 |
-| --- | --- |
+| 패키지 | 종류 | 크기 |
+| --- | --- | --- |
 ${rows}
 
 ## 사용
@@ -129,11 +225,14 @@ ${rows}
 \`echochat.config.json\`의 \`plugins\`에 zip 경로를 그대로 넣습니다.
 
 \`\`\`json
-"plugins": ["history-memory", "plugins_repo/router-echo-0.1.0.zip"]
+"plugins": ["history-memory", "plugins_repo/router-echo-0.1.0.zip", "plugins_repo/friends-list-0.1.0.zip"]
 \`\`\`
 
 내장 이름(\`router-echo\`)과 zip 경로는 같은 플러그인을 가리키므로, 배포본을 쓰려면 경로로 바꾸면 됩니다.
 압축은 \`.echochat/plugins/<name>@<version>/\`에 풀립니다.
+
+클라이언트 플러그인은 서버가 \`/plugins/index.json\`으로 목록을 알려주고, 브라우저가 모듈과 CSS를
+동적으로 불러와 패널을 붙입니다.
 
 ## 다시 만들기
 
@@ -141,7 +240,7 @@ ${rows}
 pnpm pack:plugins
 \`\`\`
 
-패키지 목록과 버전은 \`src/plugins/catalog.ts\`에서 관리합니다. 이 파일은 생성물이므로 직접 수정하지 마세요.
+패키지 목록과 버전은 \`src/plugins/catalog.ts\`에서 관리합니다. 이 README는 생성물이므로 직접 수정하지 마세요.
 `
 }
 

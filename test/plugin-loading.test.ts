@@ -13,8 +13,8 @@ test('built-in plugin names resolve to plugins', async () => {
     'router-broadcast',
     'router-echo',
   ])
-  const plugin = await loadPlugin('router-echo', testConfig(), TEST_DIR)
-  assert.equal(plugin.name, 'router-echo')
+  const loaded = await loadPlugin('router-echo', testConfig(), TEST_DIR)
+  assert.equal(loaded.plugin?.name, 'router-echo')
 })
 
 test('an unknown plugin name fails with the available catalog', async () => {
@@ -53,10 +53,17 @@ test('a module without a factory default export is rejected', async () => {
   )
 })
 
-test('every packaged plugin name is also a built-in', () => {
+test('every packaged server plugin is also a built-in', () => {
   const names = new Set(builtinPluginNames())
   for (const pkg of PLUGIN_PACKAGES) {
+    if (!pkg.entry) continue
     assert.ok(names.has(pkg.name), `packaged plugin "${pkg.name}" has no built-in counterpart`)
+  }
+})
+
+test('every packaged plugin declares a server or client entry', () => {
+  for (const pkg of PLUGIN_PACKAGES) {
+    assert.ok(pkg.entry ?? pkg.client, `packaged plugin "${pkg.name}" needs an entry or client`)
   }
 })
 
