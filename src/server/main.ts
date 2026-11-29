@@ -1,9 +1,14 @@
-import { dirname } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Kernel } from '../core/kernel.ts'
 import { createConsoleLogger } from '../core/logger.ts'
 import { loadPlugin } from '../plugins/index.ts'
-import { clientAssetsOf, type LoadedPlugin } from '../plugins/package.ts'
+import {
+  clientAssetsOf,
+  discoverClientPackages,
+  mergeClientAssets,
+  type LoadedPlugin,
+} from '../plugins/package.ts'
 import { loadConfig } from './config.ts'
 import { startChatServer } from './server.ts'
 
@@ -24,7 +29,12 @@ async function main(): Promise<void> {
   for (const item of loaded) {
     if (item.plugin) await kernel.use(item.plugin)
   }
-  const clientPlugins = clientAssetsOf(loaded)
+  const configuredClients = clientAssetsOf(loaded)
+  const discovery = config.pluginCatalog
+    ? await discoverClientPackages(resolve(baseDir, config.pluginCatalog), baseDir)
+    : { assets: [], warnings: [] }
+  for (const warning of discovery.warnings) logger.log('warn', warning)
+  const clientPlugins = mergeClientAssets(configuredClients, discovery.assets)
 
   const server = await startChatServer({
     kernel,
@@ -36,7 +46,12 @@ async function main(): Promise<void> {
     clientPlugins,
   })
   logger.log('info', `plugins: ${config.plugins.join(', ')}`)
-  logger.log('info', `client plugins: ${clientPlugins.map((entry) => entry.name).join(', ') || 'none'}`)
+  logger.log(
+    'info',
+    `client plugins: ${clientPlugins
+      .map((entry) => `${entry.name}${entry.enabled ? '' : ' (available)'}`)
+      .join(', ') || 'none'}`,
+  )
   logger.log('info', `open ${server.url} in your browser`)
 
   let shuttingDown = false

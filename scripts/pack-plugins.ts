@@ -171,9 +171,10 @@ function packageReadme(
   if (manifest['client'] === CLIENT_BUNDLE) {
     sections.push(`## 클라이언트 계약
 
-\`client.mjs\`의 기본 export는 \`(api) => void\` 설치 함수입니다. \`api.mountPanel({ id, title, side, render })\`로
+\`client.mjs\`의 기본 export는 \`(api) => void | cleanup\` 설치 함수입니다. \`api.mountPanel({ id, title, side, render })\`로
 좌/우 도크에 패널을 붙이고, \`api.onMembers(listener)\`로 접속자 변경을 구독합니다. 도크 버튼으로 위치를
-바꾸면 브라우저에 기억됩니다.`)
+바꾸면 브라우저에 기억됩니다. 설정 화면에서 내리면 패널과 구독, 스타일이 함께 정리되며, 반환한 정리
+함수도 실행됩니다.`)
   }
 
   return `# ${pkg.name} ${pkg.version}
@@ -232,7 +233,8 @@ ${rows}
 압축은 \`.echochat/plugins/<name>@<version>/\`에 풀립니다.
 
 클라이언트 플러그인은 서버가 \`/plugins/index.json\`으로 목록을 알려주고, 브라우저가 모듈과 CSS를
-동적으로 불러와 패널을 붙입니다.
+동적으로 불러와 패널을 붙입니다. \`echochat.config.json\`의 \`pluginCatalog\`가 이 디렉터리를 가리키면
+설정에 넣지 않은 클라이언트 zip도 설정 화면의 \`불러오기\` 목록에 나타납니다.
 
 ## 다시 만들기
 

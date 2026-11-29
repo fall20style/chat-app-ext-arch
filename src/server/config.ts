@@ -7,6 +7,8 @@ export interface ChatConfig {
   port: number
   /** Plugin specs loaded in order. Exactly one must provide the router service. */
   plugins: string[]
+  /** Optional directory scanned for extra client plugin zips, relative to the config file. */
+  pluginCatalog?: string
   /** Entries kept per participant by `history-memory`. */
   historyCapacity: number
   /** Maximum accepted message length in characters. */
@@ -43,6 +45,14 @@ export function parseConfig(raw: unknown): ChatConfig {
     throw new Error('every "plugins" entry must be a non-empty string')
   }
 
+  const pluginCatalog = value['pluginCatalog']
+  if (
+    pluginCatalog !== undefined &&
+    (typeof pluginCatalog !== 'string' || pluginCatalog.trim().length === 0)
+  ) {
+    throw new Error('"pluginCatalog" must be a non-empty directory path when present')
+  }
+
   const historyCapacity = value['historyCapacity']
   if (typeof historyCapacity !== 'number' || !Number.isInteger(historyCapacity) || historyCapacity < 1) {
     throw new Error('"historyCapacity" must be a positive integer')
@@ -53,7 +63,15 @@ export function parseConfig(raw: unknown): ChatConfig {
     throw new Error('"messageMaxLength" must be a positive integer')
   }
 
-  return { host: host.trim(), port, plugins: [...plugins], historyCapacity, messageMaxLength }
+  const config: ChatConfig = {
+    host: host.trim(),
+    port,
+    plugins: [...plugins],
+    historyCapacity,
+    messageMaxLength,
+  }
+  if (typeof pluginCatalog === 'string') config.pluginCatalog = pluginCatalog.trim()
+  return config
 }
 
 /**

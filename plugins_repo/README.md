@@ -9,6 +9,7 @@
 | `router-echo-0.1.0.zip` | 서버 | 1.8 KiB |
 | `router-broadcast-0.1.0.zip` | 서버 | 1.7 KiB |
 | `friends-list-0.1.0.zip` | 클라이언트 | 3.3 KiB |
+| `notes-0.1.0.zip` | 클라이언트 | 2.5 KiB |
 
 ## 사용
 
@@ -22,7 +23,8 @@
 압축은 `.echochat/plugins/<name>@<version>/`에 풀립니다.
 
 클라이언트 플러그인은 서버가 `/plugins/index.json`으로 목록을 알려주고, 브라우저가 모듈과 CSS를
-동적으로 불러와 패널을 붙입니다.
+동적으로 불러와 패널을 붙입니다. `echochat.config.json`의 `pluginCatalog`가 이 디렉터리를 가리키면
+설정에 넣지 않은 클라이언트 zip도 설정 화면의 `불러오기` 목록에 나타납니다.
 
 ## 다시 만들기
 

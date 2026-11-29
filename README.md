@@ -2,7 +2,8 @@
 
 TypeScript로 만든 채팅 앱입니다. 지금은 **혼자 메시지를 보내면 Echo가 같은 내용을 돌려주는** 1인 모드로 동작하고,
 같은 서버를 **라우터 플러그인 교체만으로** 여러 명 채팅으로 바꿀 수 있게 설계했습니다. 친구 목록 패널도
-**클라이언트 플러그인 zip**으로 추가되어 좌/우 도크에 붙습니다.
+**클라이언트 플러그인 zip**으로 추가되어 좌/우 도크에 붙고, 설정 화면에서 zip으로 배포된 사용자 뷰를
+서버 재시작 없이 **불러오고 내릴 수 있습니다**.
 
 - 서버: Node.js + `ws` (WebSocket), 별도 빌드 없이 TypeScript를 그대로 실행
 - 클라이언트: TypeScript + DOM, esbuild로 번들
@@ -46,8 +47,10 @@ src/
     router-broadcast.ts  확장 예시: 다른 모든 참여자에게 전달
     friends-list.client.ts   친구 목록 패널 (브라우저 엔트리)
     friends-list.client.css  패널 스타일
+    notes.client.ts          메모 패널 (카탈로그 전용 브라우저 엔트리)
+    notes.client.css         메모 패널 스타일
     catalog.ts           배포 패키지 목록과 버전
-    package.ts           zip 매니페스트 검증 + 안전한 압축 해제 + 로드
+    package.ts           zip 매니페스트 검증 + 안전한 압축 해제 + 로드 + 카탈로그 탐색
     index.ts             내장 카탈로그 + 모듈/zip 로더
   server/
     config.ts            echochat.config.json 검증
@@ -56,7 +59,8 @@ src/
   client/
     main.ts              연결, 재연결, 렌더링
     docks.ts             좌/우 도크와 패널 위치 기억
-    plugins.ts           클라이언트 플러그인 로더
+    plugins.ts           클라이언트 플러그인 런타임 로더 (load/unload)
+    settings.ts          설정 화면과 플러그인 목록
 public/
   index.html, styles.css
 plugins_repo/            pnpm pack:plugins가 만든 배포용 zip
@@ -88,6 +92,7 @@ scripts/
   "host": "127.0.0.1",
   "port": 4310,
   "plugins": ["history-memory", "router-echo", "plugins_repo/friends-list-0.1.0.zip"],
+  "pluginCatalog": "plugins_repo",
   "historyCapacity": 200,
   "messageMaxLength": 4000
 }
@@ -103,6 +108,7 @@ scripts/
 서로의 메시지가 `broadcast`로 도착합니다. 같은 설정으로 Echo 응답은 사라집니다.
 
 `friends-list` zip을 빼면 친구 패널만 사라지고 채팅은 그대로 동작합니다. UI 확장도 설정만으로 켜고 끌 수 있습니다.
+서버를 다시 시작하지 않고 이 탭에서만 잠시 내리려면 헤더의 톱니바퀴(설정)를 여세요.
 
 ### 내장 플러그인
 
@@ -162,6 +168,7 @@ plugins_repo/
   router-echo-0.1.0.zip
   router-broadcast-0.1.0.zip
   friends-list-0.1.0.zip
+  notes-0.1.0.zip
   README.md
 ```
 
@@ -172,7 +179,7 @@ plugins_repo/
 | --- | --- |
 | `plugin.json` | `name`, `version`, `entry`/`client`, `styles`, `apiVersion` |
 | `plugin.mjs` | 서버 엔트리 (기본 export = `(config) => Plugin`) |
-| `client.mjs` | 브라우저 엔트리 (기본 export = `(api) => void`) |
+| `client.mjs` | 브라우저 엔트리 (기본 export = `(api) => void \| cleanup`) |
 | `*.css` | 클라이언트 패널 스타일 |
 | `package.json` | 참고용 메타데이터 |
 | `README.md` | 패키지 설명 |
@@ -205,16 +212,38 @@ zip을 그대로 설정에 넣으면 됩니다.
 
 동작 방식:
 
-1. 서버가 부팅 시 zip을 `.echochat/plugins/<name>@<version>/`에 풀고 클라이언트 자산을 수집합니다.
-2. 브라우저가 `/plugins/index.json`에서 `{ name, version, module, styles }` 목록을 읽습니다.
-3. 모듈을 동적 import하고 CSS를 주입한 뒤, 기본 export인 설치 함수를 `ChatClientApi`로 호출합니다.
+1. 서버가 부팅 시 `plugins`에 설정된 zip을 `.echochat/plugins/<name>@<version>/`에 풀고 클라이언트 자산을 수집합니다.
+2. `pluginCatalog` 디렉터리도 스캔해 설정에 없는 클라이언트 zip을 **내려간 상태**(`enabled: false`)로 목록에 더합니다.
+3. 브라우저가 `/plugins/index.json`에서 `{ name, version, description, module, styles, enabled }` 목록을 읽습니다.
+4. 설정에서 켜진(`enabled: true`) 플러그인만 모듈을 동적 import하고 CSS를 주입한 뒤 설치 함수를 호출합니다.
+
+### 설정과 런타임 로드/언로드
+
+헤더 오른쪽 톱니바퀴 버튼을 누르면 설정 화면이 열립니다. **사용자 뷰** 목록에는 서버가 광고하는
+클라이언트 플러그인이 모두 나오고, 각 항목의 `불러오기`/`내리기` 버튼으로 이 탭에서만 즉시 켜고 끌 수 있습니다.
+
+- `enabled: true`인 플러그인은 페이지를 열 때 자동으로 설치됩니다. 설정에서 내리면 새로고침 전까지 유지됩니다.
+- `enabled: false`인 카탈로그 플러그인은 `불러오기`를 눌러야 패널이 붙습니다. 새로고침하면 다시 내려간 상태로 돌아갑니다.
+- 내리면 그 플러그인이 만든 패널, `onMembers` 구독, 주입한 `<link>`까지 함께 정리됩니다.
+- 설치가 실패하면 목록에 오류가 표시되고 채팅과 다른 플러그인은 계속 동작합니다.
+- 서버 플러그인(`router`, `history`)은 부팅 시 로드되므로 설정 화면에서는 안내만 하고, 교체하려면 서버를 재시작합니다.
+
+`notes-0.1.0.zip`은 설정 화면을 시험하기 위한 카탈로그 전용 뷰입니다. 왼쪽 도크에 메모 패널을 붙이고
+입력 내용을 `localStorage`에 저장합니다. `plugins`에는 넣지 않았으므로 부팅 직후에는 내려가 있습니다.
+
+```json
+"pluginCatalog": "plugins_repo"
+```
+
+카탈로그 경로는 설정 파일 위치 기준입니다. 없는 디렉터리는 무시되고, 깨진 zip은 부팅을 막지 않고
+경고로 보고됩니다. 서버 전용 zip은 카탈로그에서 검증만 하고 압축을 풀지 않습니다.
 
 클라이언트 플러그인의 기본 export 계약:
 
 ```ts
 import type { ChatClientApi } from './src/core/client-plugin.ts'
 
-export default function install(api: ChatClientApi): void {
+export default function install(api: ChatClientApi): (() => void) | void {
   api.mountPanel({
     id: 'my-panel',
     title: '내 패널',
@@ -231,8 +260,10 @@ export default function install(api: ChatClientApi): void {
 }
 ```
 
-`render`가 반환한 함수는 패널이 제거될 때 구독 정리에 사용됩니다. 서버는 패키지 디렉터리 밖으로
-벗어나는 요청을 403으로 거부하므로, zip에 선언된 `client`/`styles`만 서빙됩니다.
+`render`가 반환한 함수는 패널이 제거될 때 구독 정리에 사용됩니다. 설치 함수가 정리 함수를 반환하면
+설정에서 플러그인을 내릴 때 함께 실행됩니다. `mountPanel`과 `onMembers`로 만든 것은 매니저가 추적하므로
+따로 정리하지 않아도 됩니다. 서버는 패키지 디렉터리 밖으로 벗어나는 요청을 403으로 거부하므로,
+zip에 선언된 `client`/`styles`만 서빙됩니다.
 
 ### 확장 지점
 
@@ -247,7 +278,7 @@ export default function install(api: ChatClientApi): void {
   두 사용자를 흉내 낼 수 있습니다. 같은 탭에서 재연결하면 id가 유지되어 받았던 메시지가 재생됩니다.
 - 표시 이름은 `localStorage`에 저장되고, `?name=`은 그 탭에서만 우선합니다 (저장된 기본 이름은 덮어쓰지 않음).
 - 클라이언트 플러그인은 `/plugins/index.json` 목록을 읽어 동적 import하며, 모듈 로드나 설치가 실패하면
-  해당 패널만 건너뛰고 채팅은 계속 동작합니다.
+  해당 패널만 건너뛰고 채팅은 계속 동작합니다. 설정 화면의 로드/언로드도 같은 목록을 사용합니다.
 - 연결이 끊기면 0.6초부터 최대 8초까지 지수 백오프로 재연결합니다.
 - 서버는 WebSocket 경계에서 프레임을 검증합니다: JSON 여부, `type`, 문자열 길이(설정값), 공백-only 거부.
   거부 사유는 `error` 프레임의 코드(`invalid_frame`, `message_rejected`, `route_failed`)로 전달됩니다.
@@ -265,6 +296,7 @@ export default function install(api: ChatClientApi): void {
 - 외부 플러그인 모듈 로딩과 잘못된 모듈 거부
 - zip 패키지 로딩, 매니페스트/API 버전 검증, zip slip 차단
 - 클라이언트 전용 zip 로딩, `/plugins/index.json`·모듈·CSS 서빙, 플러그인 경로 탈출 차단
+- 카탈로그 탐색, 설정에 없는 뷰의 `enabled: false` 노출, 깨진 zip 경고, 설정된 뷰와의 병합
 - 정적 파일 서빙과 경로 탈출 차단
 
 ## 알려진 한계

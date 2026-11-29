@@ -25,6 +25,19 @@ test('the plugin list must not be empty', () => {
   assert.throws(() => parseConfig({ ...valid, plugins: [''] }), /every "plugins" entry/)
 })
 
+test('the plugin catalog is optional and must be a non-empty path', () => {
+  assert.deepEqual(parseConfig({ ...valid, pluginCatalog: 'plugins_repo' }), {
+    ...valid,
+    pluginCatalog: 'plugins_repo',
+  })
+  for (const pluginCatalog of ['', '  ', 42, null]) {
+    assert.throws(
+      () => parseConfig({ ...valid, pluginCatalog }),
+      /"pluginCatalog" must be a non-empty directory path/,
+    )
+  }
+})
+
 test('missing numeric fields fail instead of defaulting', () => {
   const { historyCapacity: _capacity, ...withoutCapacity } = valid
   assert.throws(() => parseConfig(withoutCapacity), /"historyCapacity" must be a positive integer/)

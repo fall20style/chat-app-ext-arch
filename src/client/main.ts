@@ -2,7 +2,8 @@ import type { ChatClientApi } from '../core/client-plugin.ts'
 import type { ClientFrame, ServerFrame } from '../core/protocol.ts'
 import type { InboxEntry, Member } from '../core/types.ts'
 import { createDockHost } from './docks.ts'
-import { loadClientPlugins } from './plugins.ts'
+import { createClientPluginManager } from './plugins.ts'
+import { createSettingsView } from './settings.ts'
 
 const IDENTITY_KEY = 'echochat.participant'
 const NAME_KEY = 'echochat.name'
@@ -25,6 +26,8 @@ interface Elements {
   send: HTMLButtonElement
   dockLeft: HTMLElement
   dockRight: HTMLElement
+  settings: HTMLElement
+  settingsOpen: HTMLButtonElement
 }
 
 interface Identity {
@@ -52,6 +55,8 @@ const elements = {
   send: required<HTMLButtonElement>('send'),
   dockLeft: required<HTMLElement>('dock-left'),
   dockRight: required<HTMLElement>('dock-right'),
+  settings: required<HTMLElement>('settings'),
+  settingsOpen: required<HTMLButtonElement>('settings-open'),
 } satisfies Elements
 
 const state: State = {
@@ -366,4 +371,11 @@ setStatus('connecting')
 renderMembers()
 updateSendState()
 connect()
-void loadClientPlugins(clientApi)
+
+const pluginManager = createClientPluginManager(clientApi)
+createSettingsView({
+  root: elements.settings,
+  trigger: elements.settingsOpen,
+  manager: pluginManager,
+})
+void pluginManager.loadEnabled()

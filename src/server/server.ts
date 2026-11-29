@@ -76,10 +76,12 @@ export async function startChatServer(options: ChatServerOptions): Promise<Runni
     clientPlugins.map((asset) => ({
       name: asset.name,
       version: asset.version,
+      description: asset.description,
       module: `${CLIENT_PLUGIN_ROUTE}${asset.name}@${asset.version}/${asset.entry}`,
       styles: asset.styles.map(
         (style) => `${CLIENT_PLUGIN_ROUTE}${asset.name}@${asset.version}/${style}`,
       ),
+      enabled: asset.enabled,
     })),
   )
 

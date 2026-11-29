@@ -1,9 +1,15 @@
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Kernel } from '../src/core/kernel.ts'
 import type { Logger } from '../src/core/logger.ts'
 import type { ClientFrame, ServerFrame } from '../src/core/protocol.ts'
 import { loadPlugin } from '../src/plugins/index.ts'
-import { clientAssetsOf, type LoadedPlugin } from '../src/plugins/package.ts'
+import {
+  clientAssetsOf,
+  discoverClientPackages,
+  mergeClientAssets,
+  type LoadedPlugin,
+} from '../src/plugins/package.ts'
 import type { ChatConfig } from '../src/server/config.ts'
 import { startChatServer, type RunningChatServer } from '../src/server/server.ts'
 
@@ -42,6 +48,10 @@ export async function startTestApp(config: ChatConfig, baseDir = TEST_DIR): Prom
   for (const item of loaded) {
     if (item.plugin) await kernel.use(item.plugin)
   }
+  const configuredClients = clientAssetsOf(loaded)
+  const discovery = config.pluginCatalog
+    ? await discoverClientPackages(resolve(baseDir, config.pluginCatalog), baseDir)
+    : { assets: [], warnings: [] }
   const server = await startChatServer({
     kernel,
     publicDir: PUBLIC_DIR,
@@ -49,7 +59,7 @@ export async function startTestApp(config: ChatConfig, baseDir = TEST_DIR): Prom
     port: config.port,
     messageMaxLength: config.messageMaxLength,
     logger: silentLogger,
-    clientPlugins: clientAssetsOf(loaded),
+    clientPlugins: mergeClientAssets(configuredClients, discovery.assets),
   })
   return {
     server,

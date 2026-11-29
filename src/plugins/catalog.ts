@@ -45,4 +45,11 @@ export const PLUGIN_PACKAGES: readonly PluginPackage[] = [
     client: 'src/plugins/friends-list.client.ts',
     styles: ['src/plugins/friends-list.client.css'],
   },
+  {
+    name: 'notes',
+    version: '0.1.0',
+    description: '브라우저에 저장되는 메모 패널입니다. 카탈로그에만 있어 설정에서 직접 불러옵니다.',
+    client: 'src/plugins/notes.client.ts',
+    styles: ['src/plugins/notes.client.css'],
+  },
 ]

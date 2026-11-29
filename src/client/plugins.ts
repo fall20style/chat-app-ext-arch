@@ -1,36 +1,189 @@
-import type { ChatClientApi } from '../core/client-plugin.ts'
+import type { ChatClientApi, PanelHandle } from '../core/client-plugin.ts'
+
+/** One client plugin the server advertises. */
+export interface ClientPluginEntry {
+  name: string
+  version: string
+  description?: string
+  module: string
+  styles: string[]
+  /** Config enabled it, so it installs on page load. */
+  enabled: boolean
+  /** Currently installed in this tab. */
+  loaded: boolean
+  /** Last install failure; cleared by a successful load. */
+  error?: string
+}
+
+/** Runtime registry the settings view uses to install and remove client plugins. */
+export interface ClientPluginManager {
+  /** Snapshot of advertised plugins and their current state. */
+  list(): ClientPluginEntry[]
+  /** Install one plugin; resolves even when installation fails. */
+  load(name: string): Promise<void>
+  /** Remove the plugin's panels, subscriptions, and styles. */
+  unload(name: string): void
+  /** Subscribe to state changes; returns an unsubscribe function. */
+  onChange(listener: (entries: readonly ClientPluginEntry[]) => void): () => void
+  /** Install every plugin the config enabled. */
+  loadEnabled(): Promise<void>
+}
 
 /** One client plugin served by the app. */
 interface ServedClientPlugin {
   name: string
   version: string
+  description?: string
   module: string
+  styles: string[]
+  enabled: boolean
+}
+
+interface InstalledPlugin {
+  panels: PanelHandle[]
+  cleanups: Array<() => void>
   styles: string[]
 }
 
-const injectedStyles = new Set<string>()
+interface StyleLink {
+  element: HTMLLinkElement
+  users: number
+}
 
 /**
- * Load every client plugin the server advertises and install it with the UI API.
+ * Create the runtime registry for client plugins.
  *
- * A failing plugin is reported and skipped so one broken package cannot stop
- * the chat or the other panels.
+ * Installation is scoped per plugin: panels and member subscriptions created
+ * through the API are recorded so unloading removes them together. A failing
+ * plugin is recorded with an error instead of breaking the chat or the other
+ * plugins.
  */
-export async function loadClientPlugins(api: ChatClientApi): Promise<void> {
-  const plugins = await fetchClientPlugins()
-  for (const plugin of plugins) {
-    for (const href of plugin.styles) injectStylesheet(href)
-    try {
-      const module = (await import(plugin.module)) as { default?: unknown }
-      const install = module.default
-      if (typeof install !== 'function') {
-        console.warn(`client plugin "${plugin.name}" must default-export an install function`)
-        continue
-      }
-      install(api)
-    } catch (error) {
-      console.warn(`client plugin "${plugin.name}" failed to load`, error)
+export function createClientPluginManager(api: ChatClientApi): ClientPluginManager {
+  const entries: ClientPluginEntry[] = []
+  const installed = new Map<string, InstalledPlugin>()
+  const listeners = new Set<(entries: readonly ClientPluginEntry[]) => void>()
+  const styleLinks = new Map<string, StyleLink>()
+  let initialized = false
+
+  function snapshot(): ClientPluginEntry[] {
+    return entries.map((entry) => ({ ...entry, styles: [...entry.styles] }))
+  }
+
+  function notify(): void {
+    const current = snapshot()
+    for (const listener of listeners) listener(current)
+  }
+
+  function find(name: string): ClientPluginEntry | undefined {
+    return entries.find((entry) => entry.name === name)
+  }
+
+  function acquireStyle(href: string, record: InstalledPlugin): void {
+    record.styles.push(href)
+    const existing = styleLinks.get(href)
+    if (existing) {
+      existing.users += 1
+      return
     }
+    const element = document.createElement('link')
+    element.rel = 'stylesheet'
+    element.href = href
+    element.dataset['pluginStyle'] = href
+    document.head.append(element)
+    styleLinks.set(href, { element, users: 1 })
+  }
+
+  function releaseStyle(href: string): void {
+    const existing = styleLinks.get(href)
+    if (!existing) return
+    existing.users -= 1
+    if (existing.users > 0) return
+    existing.element.remove()
+    styleLinks.delete(href)
+  }
+
+  function scopedApi(record: InstalledPlugin): ChatClientApi {
+    return {
+      getSelf: () => api.getSelf(),
+      getMembers: () => api.getMembers(),
+      onMembers(listener) {
+        const unsubscribe = api.onMembers(listener)
+        record.cleanups.push(unsubscribe)
+        return unsubscribe
+      },
+      mountPanel(options) {
+        const handle = api.mountPanel(options)
+        record.panels.push(handle)
+        return handle
+      },
+    }
+  }
+
+  function releaseInstalled(record: InstalledPlugin): void {
+    for (const cleanup of record.cleanups.reverse()) cleanup()
+    for (const panel of record.panels) panel.remove()
+    for (const href of record.styles) releaseStyle(href)
+  }
+
+  async function install(entry: ClientPluginEntry): Promise<void> {
+    const record: InstalledPlugin = { panels: [], cleanups: [], styles: [] }
+    try {
+      for (const href of entry.styles) acquireStyle(href, record)
+      const module = (await import(entry.module)) as { default?: unknown }
+      const installPlugin = module.default
+      if (typeof installPlugin !== 'function') {
+        throw new Error('기본 export가 설치 함수가 아닙니다.')
+      }
+      const cleanup = installPlugin(scopedApi(record))
+      if (typeof cleanup === 'function') record.cleanups.push(cleanup)
+      installed.set(entry.name, record)
+      entry.loaded = true
+      delete entry.error
+    } catch (error) {
+      releaseInstalled(record)
+      entry.loaded = false
+      entry.error = error instanceof Error ? error.message : String(error)
+    }
+    notify()
+  }
+
+  return {
+    list: snapshot,
+
+    async load(name) {
+      const entry = find(name)
+      if (!entry || entry.loaded) return
+      await install(entry)
+    },
+
+    unload(name) {
+      const entry = find(name)
+      const record = installed.get(name)
+      if (!entry || !record) return
+      releaseInstalled(record)
+      installed.delete(name)
+      entry.loaded = false
+      delete entry.error
+      notify()
+    },
+
+    onChange(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+
+    async loadEnabled() {
+      if (initialized) return
+      initialized = true
+      const served = await fetchClientPlugins()
+      entries.push(...served.map((plugin) => ({ ...plugin, loaded: false })))
+      notify()
+      for (const entry of entries) {
+        if (entry.enabled) await install(entry)
+      }
+    },
   }
 }
 
@@ -54,18 +207,10 @@ function isServedClientPlugin(value: unknown): value is ServedClientPlugin {
   return (
     typeof entry['name'] === 'string' &&
     typeof entry['version'] === 'string' &&
+    (entry['description'] === undefined || typeof entry['description'] === 'string') &&
     typeof entry['module'] === 'string' &&
     Array.isArray(entry['styles']) &&
-    entry['styles'].every((style) => typeof style === 'string')
+    entry['styles'].every((style) => typeof style === 'string') &&
+    typeof entry['enabled'] === 'boolean'
   )
-}
-
-function injectStylesheet(href: string): void {
-  if (injectedStyles.has(href)) return
-  injectedStyles.add(href)
-  const link = document.createElement('link')
-  link.rel = 'stylesheet'
-  link.href = href
-  link.dataset['pluginStyle'] = href
-  document.head.append(link)
 }

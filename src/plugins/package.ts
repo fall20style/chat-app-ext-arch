@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { strFromU8, unzipSync } from 'fflate'
@@ -56,12 +56,22 @@ export interface LoadedPlugin {
 export interface ClientPluginAsset {
   name: string
   version: string
+  description?: string
   /** Absolute directory the package was extracted to. */
   directory: string
   /** Browser entry relative to `directory`. */
   entry: string
   /** Stylesheets relative to `directory`. */
   styles: readonly string[]
+  /** Configured at boot, so the browser installs it on page load. */
+  enabled: boolean
+}
+
+/** Client packages found in the catalog directory, plus unreadable entries. */
+export interface ClientPackageDiscovery {
+  assets: ClientPluginAsset[]
+  /** Human-readable reasons a catalog archive was skipped. */
+  warnings: string[]
 }
 
 /** Options for loading an archive. */
@@ -94,67 +104,17 @@ export async function loadPluginPackage(
   baseDir: string,
   options: LoadPluginPackageOptions = {},
 ): Promise<LoadedPlugin> {
-  const archivePath = resolveArchivePath(spec, baseDir)
   const cacheDir = options.cacheDir ?? join(baseDir, '.echochat', 'plugins')
+  const opened = await openPackage(spec, baseDir, cacheDir)
+  await extractPackage(opened)
 
-  let archive: Buffer
-  try {
-    archive = await readFile(archivePath)
-  } catch (error) {
-    throw new Error(`Cannot read plugin package "${spec}": ${String(error)}`)
+  const loadedPackage: LoadedPackage = {
+    manifest: opened.manifest,
+    directory: opened.directory,
   }
-  if (archive.byteLength > MAX_ARCHIVE_BYTES) {
-    throw new Error(`Plugin package "${spec}" exceeds ${MAX_ARCHIVE_BYTES} bytes`)
-  }
+  if (opened.manifest.entry === undefined) return { package: loadedPackage }
 
-  let entries: Record<string, Uint8Array>
-  try {
-    entries = unzipSync(new Uint8Array(archive))
-  } catch (error) {
-    throw new Error(`Plugin package "${spec}" is not a readable zip archive: ${String(error)}`)
-  }
-
-  const entryNames = Object.keys(entries)
-  if (entryNames.length > MAX_ENTRIES) {
-    throw new Error(`Plugin package "${spec}" has more than ${MAX_ENTRIES} entries`)
-  }
-
-  const manifestBytes = entries[MANIFEST_FILE]
-  if (!manifestBytes) {
-    throw new Error(`Plugin package "${spec}" is missing ${MANIFEST_FILE}`)
-  }
-  const manifest = parseManifest(readJson(manifestBytes, spec), spec)
-
-  const referenced = [manifest.entry, manifest.client, ...(manifest.styles ?? [])]
-  for (const path of referenced) {
-    if (path !== undefined && !entries[path]) {
-      throw new Error(`Plugin package "${spec}" does not contain "${path}"`)
-    }
-  }
-
-  const targetDir = join(cacheDir, `${manifest.name}@${manifest.version}`)
-  let unpackedBytes = 0
-  for (const [entryPath, bytes] of Object.entries(entries)) {
-    if (entryPath.endsWith('/')) continue
-    if (!isSafeRelativePath(entryPath)) {
-      throw new Error(`Plugin package "${spec}" contains an unsafe entry: ${entryPath}`)
-    }
-    unpackedBytes += bytes.byteLength
-    if (unpackedBytes > MAX_UNPACKED_BYTES) {
-      throw new Error(`Plugin package "${spec}" expands beyond ${MAX_UNPACKED_BYTES} bytes`)
-    }
-    const target = resolve(targetDir, entryPath)
-    if (target !== targetDir && !target.startsWith(targetDir + sep)) {
-      throw new Error(`Plugin package "${spec}" contains an unsafe entry: ${entryPath}`)
-    }
-    await mkdir(dirname(target), { recursive: true })
-    await writeFile(target, bytes)
-  }
-
-  const loadedPackage: LoadedPackage = { manifest, directory: targetDir }
-  if (manifest.entry === undefined) return { package: loadedPackage }
-
-  const moduleUrl = pathToFileURL(join(targetDir, manifest.entry)).href
+  const moduleUrl = pathToFileURL(join(opened.directory, opened.manifest.entry)).href
   let module: unknown
   try {
     module = await import(moduleUrl)
@@ -168,7 +128,55 @@ export async function loadPluginPackage(
 }
 
 /**
- * Collect the client plugin packages that need to be served to browsers.
+ * Discover client plugin packages in a catalog directory.
+ *
+ * Server-only archives are validated but not extracted, because a catalog is
+ * for browser views the settings screen can toggle. Archives that fail
+ * validation are reported as warnings so one bad package does not stop boot.
+ *
+ * @param catalogDir Directory scanned for `.zip` archives.
+ * @param baseDir Directory relative specs resolve against.
+ */
+export async function discoverClientPackages(
+  catalogDir: string,
+  baseDir: string,
+  options: LoadPluginPackageOptions = {},
+): Promise<ClientPackageDiscovery> {
+  const cacheDir = options.cacheDir ?? join(baseDir, '.echochat', 'plugins')
+
+  let files: string[]
+  try {
+    const entries = await readdir(catalogDir, { withFileTypes: true })
+    files = entries
+      .filter((entry) => entry.isFile() && isArchiveSpec(entry.name))
+      .map((entry) => entry.name)
+      .sort()
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT') return { assets: [], warnings: [] }
+    throw new Error(`Cannot read plugin catalog "${catalogDir}": ${String(error)}`)
+  }
+
+  const assets: ClientPluginAsset[] = []
+  const warnings: string[] = []
+  for (const file of files) {
+    try {
+      const opened = await openPackage(join(catalogDir, file), baseDir, cacheDir)
+      const client = opened.manifest.client
+      if (client === undefined) continue
+      await extractPackage(opened)
+      assets.push(assetFor(opened.manifest, client, opened.directory, false))
+    } catch (error) {
+      warnings.push(
+        `Skipped plugin package "${file}": ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+  return { assets, warnings }
+}
+
+/**
+ * Collect the client plugin packages configured at boot.
  *
  * @param loaded Packages resolved during boot, in config order.
  */
@@ -177,16 +185,30 @@ export function clientAssetsOf(loaded: readonly LoadedPlugin[]): ClientPluginAss
   for (const item of loaded) {
     const loadedPackage = item.package
     const manifest = loadedPackage?.manifest
-    if (!loadedPackage || !manifest?.client) continue
-    assets.push({
-      name: manifest.name,
-      version: manifest.version,
-      directory: loadedPackage.directory,
-      entry: manifest.client,
-      styles: manifest.styles ?? [],
-    })
+    const client = manifest?.client
+    if (!loadedPackage || !manifest || client === undefined) continue
+    assets.push(assetFor(manifest, client, loadedPackage.directory, true))
   }
   return assets
+}
+
+/**
+ * Merge configured client packages with catalog packages.
+ *
+ * Configured packages win by name so a catalog copy never replaces the build
+ * the server actually booted. Catalog packages are additional views the
+ * settings screen can install on demand.
+ */
+export function mergeClientAssets(
+  configured: readonly ClientPluginAsset[],
+  available: readonly ClientPluginAsset[],
+): ClientPluginAsset[] {
+  const merged = new Map<string, ClientPluginAsset>()
+  for (const asset of configured) merged.set(asset.name, asset)
+  for (const asset of available) {
+    if (!merged.has(asset.name)) merged.set(asset.name, asset)
+  }
+  return [...merged.values()]
 }
 
 /**
@@ -278,6 +300,104 @@ export function assertPlugin(value: unknown, spec: string): Plugin {
     throw new Error(`Plugin "${plugin['name']}" from "${spec}" must define apply(context)`)
   }
   return value as Plugin
+}
+
+interface OpenedPackage {
+  spec: string
+  manifest: PluginPackageManifest
+  entries: Record<string, Uint8Array>
+  directory: string
+}
+
+/** Read and validate an archive without writing it to disk. */
+async function openPackage(
+  spec: string,
+  baseDir: string,
+  cacheDir: string,
+): Promise<OpenedPackage> {
+  const archivePath = resolveArchivePath(spec, baseDir)
+
+  let archive: Buffer
+  try {
+    archive = await readFile(archivePath)
+  } catch (error) {
+    throw new Error(`Cannot read plugin package "${spec}": ${String(error)}`)
+  }
+  if (archive.byteLength > MAX_ARCHIVE_BYTES) {
+    throw new Error(`Plugin package "${spec}" exceeds ${MAX_ARCHIVE_BYTES} bytes`)
+  }
+
+  let entries: Record<string, Uint8Array>
+  try {
+    entries = unzipSync(new Uint8Array(archive))
+  } catch (error) {
+    throw new Error(`Plugin package "${spec}" is not a readable zip archive: ${String(error)}`)
+  }
+
+  const entryNames = Object.keys(entries)
+  if (entryNames.length > MAX_ENTRIES) {
+    throw new Error(`Plugin package "${spec}" has more than ${MAX_ENTRIES} entries`)
+  }
+
+  const manifestBytes = entries[MANIFEST_FILE]
+  if (!manifestBytes) {
+    throw new Error(`Plugin package "${spec}" is missing ${MANIFEST_FILE}`)
+  }
+  const manifest = parseManifest(readJson(manifestBytes, spec), spec)
+
+  const referenced = [manifest.entry, manifest.client, ...(manifest.styles ?? [])]
+  for (const path of referenced) {
+    if (path !== undefined && !entries[path]) {
+      throw new Error(`Plugin package "${spec}" does not contain "${path}"`)
+    }
+  }
+
+  return {
+    spec,
+    manifest,
+    entries,
+    directory: join(cacheDir, `${manifest.name}@${manifest.version}`),
+  }
+}
+
+/** Write a validated archive into its cache directory. */
+async function extractPackage(opened: OpenedPackage): Promise<void> {
+  const { spec, entries, directory } = opened
+  let unpackedBytes = 0
+  for (const [entryPath, bytes] of Object.entries(entries)) {
+    if (entryPath.endsWith('/')) continue
+    if (!isSafeRelativePath(entryPath)) {
+      throw new Error(`Plugin package "${spec}" contains an unsafe entry: ${entryPath}`)
+    }
+    unpackedBytes += bytes.byteLength
+    if (unpackedBytes > MAX_UNPACKED_BYTES) {
+      throw new Error(`Plugin package "${spec}" expands beyond ${MAX_UNPACKED_BYTES} bytes`)
+    }
+    const target = resolve(directory, entryPath)
+    if (target !== directory && !target.startsWith(directory + sep)) {
+      throw new Error(`Plugin package "${spec}" contains an unsafe entry: ${entryPath}`)
+    }
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(target, bytes)
+  }
+}
+
+function assetFor(
+  manifest: PluginPackageManifest,
+  client: string,
+  directory: string,
+  enabled: boolean,
+): ClientPluginAsset {
+  const asset: ClientPluginAsset = {
+    name: manifest.name,
+    version: manifest.version,
+    directory,
+    entry: client,
+    styles: manifest.styles ?? [],
+    enabled,
+  }
+  if (manifest.description !== undefined) asset.description = manifest.description
+  return asset
 }
 
 function resolveArchivePath(spec: string, baseDir: string): string {

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { strToU8, zipSync } from 'fflate'
 import { loadPlugin } from '../src/plugins/index.ts'
-import { clientAssetsOf } from '../src/plugins/package.ts'
+import { clientAssetsOf, discoverClientPackages } from '../src/plugins/package.ts'
 import { startTestApp, testConfig, TestClient } from './helpers.ts'
 
 const PLUGIN_SOURCE = `
@@ -123,9 +123,11 @@ test('a client-only package loads without a server plugin', async (t) => {
     {
       name: 'friends-package',
       version: '0.1.0',
+      description: 'client-only package',
       directory: join(dir, '.echochat', 'plugins', 'friends-package@0.1.0'),
       entry: 'client.mjs',
       styles: ['client.css'],
+      enabled: true,
     },
   ])
 })
@@ -148,8 +150,10 @@ test('the server advertises and serves a client plugin package', async (t) => {
     {
       name: 'friends-package',
       version: '0.1.0',
+      description: 'client-only package',
       module: '/plugins/friends-package@0.1.0/client.mjs',
       styles: ['/plugins/friends-package@0.1.0/client.css'],
+      enabled: true,
     },
   ])
 
@@ -169,6 +173,77 @@ test('the server advertises and serves a client plugin package', async (t) => {
 
   const unknown = await fetch(app.server.url + '/plugins/unknown@1.0.0/client.mjs')
   assert.equal(unknown.status, 404)
+})
+
+test('the catalog discovers client packages and reports broken archives', async (t) => {
+  const dir = await makeTempDir(t)
+  const catalog = join(dir, 'plugins_repo')
+  await mkdir(catalog, { recursive: true })
+  await writeArchive(catalog, CLIENT_MANIFEST, CLIENT_FILES, 'friends-package.zip')
+  await writeArchive(catalog, VALID_MANIFEST, { 'plugin.mjs': PLUGIN_SOURCE }, 'router-package.zip')
+  await writeFile(join(catalog, 'broken.zip'), 'not a zip')
+
+  const discovery = await discoverClientPackages(catalog, dir)
+  assert.deepEqual(discovery.assets, [
+    {
+      name: 'friends-package',
+      version: '0.1.0',
+      description: 'client-only package',
+      directory: join(dir, '.echochat', 'plugins', 'friends-package@0.1.0'),
+      entry: 'client.mjs',
+      styles: ['client.css'],
+      enabled: false,
+    },
+  ])
+  assert.equal(discovery.warnings.length, 1)
+  assert.match(discovery.warnings[0] ?? '', /broken\.zip/)
+  await assert.rejects(
+    access(join(dir, '.echochat', 'plugins', 'router-package@0.1.0', 'plugin.mjs')),
+  )
+})
+
+test('the catalog adds unconfigured views while configured views stay enabled', async (t) => {
+  const dir = await makeTempDir(t)
+  const catalog = join(dir, 'plugins_repo')
+  await mkdir(catalog, { recursive: true })
+  await writeArchive(dir, CLIENT_MANIFEST, CLIENT_FILES, 'friends-package.zip')
+  await writeArchive(catalog, CLIENT_MANIFEST, CLIENT_FILES, 'friends-package.zip')
+  await writeArchive(
+    catalog,
+    { ...CLIENT_MANIFEST, name: 'notes-package', description: 'notes view' },
+    CLIENT_FILES,
+    'notes-package.zip',
+  )
+
+  const app = await startTestApp(
+    testConfig({
+      plugins: ['history-memory', 'router-echo', './friends-package.zip'],
+      pluginCatalog: 'plugins_repo',
+    }),
+    dir,
+  )
+  t.after(() => app.close())
+
+  const response = await fetch(app.server.url + '/plugins/index.json')
+  const entries = (await response.json()) as Array<{ name: string; enabled: boolean }>
+  assert.deepEqual(
+    entries.map((entry) => [entry.name, entry.enabled]),
+    [
+      ['friends-package', true],
+      ['notes-package', false],
+    ],
+  )
+
+  const notes = await fetch(app.server.url + '/plugins/notes-package@0.1.0/client.mjs')
+  assert.equal(notes.status, 200)
+})
+
+test('a missing catalog directory yields no packages', async (t) => {
+  const dir = await makeTempDir(t)
+  assert.deepEqual(await discoverClientPackages(join(dir, 'missing'), dir), {
+    assets: [],
+    warnings: [],
+  })
 })
 
 test('an archive without plugin.json is rejected', async (t) => {

@@ -32,5 +32,11 @@ export interface ChatClientApi {
   mountPanel(options: PanelOptions): PanelHandle
 }
 
-/** Default export contract for `client.mjs` in a plugin package. */
-export type ClientPluginInstall = (api: ChatClientApi) => void
+/**
+ * Default export contract for `client.mjs` in a plugin package.
+ *
+ * Return a cleanup function to release work not registered through the API.
+ * Panels and member subscriptions created through the API are removed on
+ * unload automatically.
+ */
+export type ClientPluginInstall = (api: ChatClientApi) => void | (() => void)

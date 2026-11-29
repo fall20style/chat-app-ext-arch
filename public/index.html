@@ -21,9 +21,17 @@
               <p class="brand__subtitle">라우터 플러그인 <strong id="router-name">불러오는 중…</strong></p>
             </div>
           </div>
-          <div class="status" id="status" data-state="connecting" role="status">
-            <span class="status__dot" aria-hidden="true"></span>
-            <span id="status-text">연결 중</span>
+          <div class="app__actions">
+            <div class="status" id="status" data-state="connecting" role="status">
+              <span class="status__dot" aria-hidden="true"></span>
+              <span id="status-text">연결 중</span>
+            </div>
+            <button class="settings-trigger" id="settings-open" type="button" aria-label="설정" title="설정">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3.2" />
+                <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.9a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.88.34H9a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.88V9c.14.38.44.7.82.88.28.13.58.2.88.21H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z" />
+              </svg>
+            </button>
           </div>
         </header>
 
@@ -54,6 +62,32 @@
       </main>
 
       <aside class="dock dock--right" id="dock-right" aria-label="오른쪽 패널"></aside>
+    </div>
+
+    <div class="settings" id="settings" hidden>
+      <div class="settings__backdrop" data-settings-close></div>
+      <section class="settings__dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <header class="settings__header">
+          <div class="settings__heading">
+            <h2 class="settings__title" id="settings-title">설정</h2>
+            <p class="settings__subtitle">사용자 뷰 플러그인을 이 탭에서 바로 켜고 끕니다.</p>
+          </div>
+          <button class="settings__close" type="button" aria-label="설정 닫기">✕</button>
+        </header>
+        <div class="settings__body">
+          <section class="settings__section">
+            <h3 class="settings__section-title">사용자 뷰</h3>
+            <ul class="settings__plugins"></ul>
+            <p class="settings__empty" hidden>사용할 수 있는 뷰 플러그인이 없습니다.</p>
+          </section>
+          <section class="settings__section">
+            <h3 class="settings__section-title">서버 플러그인</h3>
+            <p class="settings__note">
+              라우터와 히스토리는 서버 부팅 시 로드됩니다. 바꾸려면 서버를 다시 시작하세요.
+            </p>
+          </section>
+        </div>
+      </section>
     </div>
     <script type="module" src="/app.js"></script>
   </body>
