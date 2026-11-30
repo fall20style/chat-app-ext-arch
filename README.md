@@ -1,9 +1,9 @@
 # EchoChat
 
 TypeScript로 만든 채팅 앱입니다. 지금은 **혼자 메시지를 보내면 Echo가 같은 내용을 돌려주는** 1인 모드로 동작하고,
-같은 서버를 **라우터 플러그인 교체만으로** 여러 명 채팅으로 바꿀 수 있게 설계했습니다. 친구 목록 패널도
-**클라이언트 플러그인 zip**으로 추가되어 좌/우 도크에 붙고, 설정 화면에서 zip으로 배포된 사용자 뷰를
-서버 재시작 없이 **불러오고 내릴 수 있습니다**.
+같은 서버를 **라우터 플러그인 교체만으로** 여러 명 채팅으로 바꿀 수 있게 설계했습니다. 친구 목록 패널과
+로컬 LLM용 **AI 채팅 패널**도 **클라이언트 플러그인 zip**으로 추가되어 좌/우 도크에 붙고, 설정 화면에서
+zip으로 배포된 사용자 뷰를 서버 재시작 없이 **불러오고 내릴 수 있습니다**.
 
 - 서버: Node.js + `ws` (WebSocket), 별도 빌드 없이 TypeScript를 그대로 실행
 - 클라이언트: TypeScript + DOM, esbuild로 번들
@@ -49,6 +49,9 @@ src/
     friends-list.client.css  패널 스타일
     notes.client.ts          메모 패널 (카탈로그 전용 브라우저 엔트리)
     notes.client.css         메모 패널 스타일
+    llm-chat.client.ts       로컬 LLM / Mock AI 채팅 패널 (브라우저 엔트리)
+    llm-chat.client.css      AI 채팅 패널 스타일
+    llm-chat.core.ts         AI 채팅 설정, 요청/응답 변환, Mock 응답
     catalog.ts           배포 패키지 목록과 버전
     package.ts           zip 매니페스트 검증 + 안전한 압축 해제 + 로드 + 카탈로그 탐색
     index.ts             내장 카탈로그 + 모듈/zip 로더
@@ -91,7 +94,12 @@ scripts/
 {
   "host": "127.0.0.1",
   "port": 4310,
-  "plugins": ["history-memory", "router-echo", "plugins_repo/friends-list-0.1.0.zip"],
+  "plugins": [
+    "history-memory",
+    "router-echo",
+    "plugins_repo/friends-list-0.1.0.zip",
+    "plugins_repo/llm-chat-0.1.0.zip"
+  ],
   "pluginCatalog": "plugins_repo",
   "historyCapacity": 200,
   "messageMaxLength": 4000
@@ -169,6 +177,7 @@ plugins_repo/
   router-broadcast-0.1.0.zip
   friends-list-0.1.0.zip
   notes-0.1.0.zip
+  llm-chat-0.1.0.zip
   README.md
 ```
 
@@ -217,6 +226,32 @@ zip을 그대로 설정에 넣으면 됩니다.
 3. 브라우저가 `/plugins/index.json`에서 `{ name, version, description, module, styles, enabled }` 목록을 읽습니다.
 4. 설정에서 켜진(`enabled: true`) 플러그인만 모듈을 동적 import하고 CSS를 주입한 뒤 설치 함수를 호출합니다.
 
+### AI 채팅 (로컬 LLM + Mock 테스트)
+
+`llm-chat-0.1.0.zip`은 왼쪽 도크에 `AI 채팅` 패널을 붙입니다. 로컬 LLM과 대화하되, 모델이 없어도
+바로 시험할 수 있도록 **Mock 테스트 모드**가 기본값입니다.
+
+```json
+"plugins": ["history-memory", "router-echo", "plugins_repo/llm-chat-0.1.0.zip"]
+```
+
+| 모드 | 호출 | 기본 주소 / 모델 |
+| --- | --- | --- |
+| `Mock 테스트` | 네트워크 없음, 입력에 따른 고정 응답 | — |
+| `Ollama` | `POST <주소>/api/chat` | `http://127.0.0.1:11434` / `llama3.2` |
+| `OpenAI 호환` | `POST <주소>/v1/chat/completions` | `http://127.0.0.1:1234/v1` / `local-model` |
+
+- 패널 위쪽 `모드` 선택으로 백엔드를 바꾸고, `연결 설정`을 펼쳐 주소와 모델을 고칩니다.
+  주소는 베이스 URL, `/api`, 전체 채팅 경로 중 무엇이든 받습니다.
+- Mock 모드는 같은 입력에 항상 같은 답을 돌려주므로 로컬 모델 없이 화면과 흐름을 확인할 수 있습니다.
+- 설정과 대화는 각각 `echochat.llm-chat.settings`, `echochat.llm-chat.history`에 저장됩니다.
+  대화는 최근 40개까지만 남고, `대화 지우기`로 비웁니다.
+- 요청은 **브라우저에서 로컬 서버로 직접** 나갑니다. 서버 프록시가 없으므로 CORS를 열어야 합니다.
+  Ollama는 `OLLAMA_ORIGINS=http://127.0.0.1:4310`, LM Studio 같은 OpenAI 호환 서버는 서버 설정에서
+  같은 출처를 허용하세요.
+- 연결 실패·타임아웃(60초)·모델 없음은 빨간 말풍선으로 표시되고, 확인할 항목과 Mock 모드 안내를 함께 보여줍니다.
+- zip을 빼거나 설정에서 내리면 패널만 사라지고 채팅·라우팅은 그대로입니다.
+
 ### 설정과 런타임 로드/언로드
 
 헤더 오른쪽 톱니바퀴 버튼을 누르면 설정 화면이 열립니다. **사용자 뷰** 목록에는 서버가 광고하는
@@ -230,6 +265,7 @@ zip을 그대로 설정에 넣으면 됩니다.
 
 `notes-0.1.0.zip`은 설정 화면을 시험하기 위한 카탈로그 전용 뷰입니다. 왼쪽 도크에 메모 패널을 붙이고
 입력 내용을 `localStorage`에 저장합니다. `plugins`에는 넣지 않았으므로 부팅 직후에는 내려가 있습니다.
+`llm-chat-0.1.0.zip`은 설정에 넣어 두어 AI 채팅 패널이 바로 보이고, 같은 목록에서 내렸다 다시 불러올 수 있습니다.
 
 ```json
 "pluginCatalog": "plugins_repo"
@@ -268,7 +304,8 @@ zip에 선언된 `client`/`styles`만 서빙됩니다.
 ### 확장 지점
 
 - **다른 전달 규칙**: 방/채널 라우터, DM 라우터, 특정 사용자만 받는 라우터를 같은 `MessageRouter`로 구현
-- **AI 응답**: `route`가 비동기이므로 LLM 호출 후 `kind: 'direct'` 응답을 반환 가능
+- **서버 쪽 AI 응답**: `route`가 비동기이므로 LLM 호출 후 `kind: 'direct'` 응답을 반환 가능
+  (지금의 `llm-chat`은 브라우저에서 로컬 모델을 직접 호출하는 클라이언트 패널)
 - **히스토리 영속화**: `HistoryStore`를 SQLite/Redis 구현으로 교체 (`history-memory` 대신 새 플러그인)
 - **서비스 추가**: `ServiceMap`에 이름을 추가하고 `provide`/`get`으로 연결
 
@@ -297,6 +334,7 @@ zip에 선언된 `client`/`styles`만 서빙됩니다.
 - zip 패키지 로딩, 매니페스트/API 버전 검증, zip slip 차단
 - 클라이언트 전용 zip 로딩, `/plugins/index.json`·모듈·CSS 서빙, 플러그인 경로 탈출 차단
 - 카탈로그 탐색, 설정에 없는 뷰의 `enabled: false` 노출, 깨진 zip 경고, 설정된 뷰와의 병합
+- AI 채팅 설정 병합, Ollama/OpenAI 요청 경로 정규화, 응답 파싱, 오류 메시지, Mock 응답의 결정성
 - 정적 파일 서빙과 경로 탈출 차단
 
 ## 알려진 한계
@@ -305,3 +343,5 @@ zip에 선언된 `client`/`styles`만 서빙됩니다.
 - 인증이 없습니다. 참여자 id와 이름은 클라이언트가 보내는 값을 신뢰합니다 (데모 범위).
 - 방/채널 개념이 없어 접속자 전체가 한 공간입니다.
 - 참여자 목록은 현재 접속 중인 소켓 기준입니다.
+- AI 채팅은 서버 프록시 없이 브라우저에서 로컬 모델로 직접 요청하므로, 모델 서버의 CORS 설정이 필요합니다.
+- AI 채팅은 스트리밍 없이 한 번에 응답을 받고, 대화는 이 브라우저의 `localStorage`에만 남습니다.

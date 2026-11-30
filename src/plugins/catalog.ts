@@ -52,4 +52,12 @@ export const PLUGIN_PACKAGES: readonly PluginPackage[] = [
     client: 'src/plugins/notes.client.ts',
     styles: ['src/plugins/notes.client.css'],
   },
+  {
+    name: 'llm-chat',
+    version: '0.1.0',
+    description:
+      '로컬 LLM과 대화하는 AI 채팅 패널입니다. 로컬 LLM이 없으면 Mock 테스트 모드로 동작합니다.',
+    client: 'src/plugins/llm-chat.client.ts',
+    styles: ['src/plugins/llm-chat.client.css'],
+  },
 ]
