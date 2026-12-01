@@ -1,0 +1,311 @@
+.view.plugin-bench {
+  overflow: hidden;
+}
+
+.bench {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 2px 2px 6px;
+  overflow-y: auto;
+}
+
+.bench > * {
+  flex: none;
+}
+
+.bench__head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bench__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.bench__badge {
+  padding: 1px 7px;
+  border: 1px solid rgba(124, 108, 246, 0.42);
+  border-radius: 999px;
+  background: rgba(124, 108, 246, 0.16);
+  color: #cfc9ff;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.bench__lead {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.bench__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.bench__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.bench__field--grow {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.bench__field select,
+.bench__field input {
+  height: 30px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.bench__field select:focus-visible,
+.bench__field input:focus-visible {
+  outline: 2px solid rgba(124, 108, 246, 0.55);
+  outline-offset: 1px;
+}
+
+.bench__field input {
+  width: 76px;
+}
+
+.bench__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.bench__button {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.bench__button:hover:not(:disabled) {
+  border-color: rgba(124, 108, 246, 0.5);
+  background: rgba(124, 108, 246, 0.22);
+}
+
+.bench__button--primary {
+  border-color: rgba(124, 108, 246, 0.6);
+  background: rgba(124, 108, 246, 0.3);
+}
+
+.bench__button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bench__status {
+  min-height: 18px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bench__status[data-state="running"] {
+  color: #cfc9ff;
+}
+
+.bench__status[data-state="done"] {
+  color: #a8f0d8;
+}
+
+.bench__status[data-state="error"] {
+  color: var(--danger);
+}
+
+.bench__cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.bench__card {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.bench__card dt {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.bench__card dd {
+  margin: 3px 0 0;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bench__card dd[data-state="warn"] {
+  color: #ffc978;
+}
+
+.bench__card dd[data-state="ok"] {
+  color: #a8f0d8;
+}
+
+.bench__chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 56px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.bench__bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  min-height: 3px;
+  border-radius: 3px 3px 1px 1px;
+  background: linear-gradient(180deg, rgba(124, 108, 246, 0.9), rgba(79, 209, 197, 0.5));
+}
+
+.bench__bar:last-child {
+  background: linear-gradient(180deg, #cfc9ff, rgba(124, 108, 246, 0.7));
+}
+
+.bench__chart-empty {
+  margin: auto;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.bench__table-wrap {
+  max-height: 236px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: auto;
+}
+
+.bench__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bench__table th,
+.bench__table td {
+  padding: 5px 9px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.bench__table th:first-child,
+.bench__table td:first-child {
+  text-align: left;
+}
+
+.bench__table thead th {
+  position: sticky;
+  top: 0;
+  background: #14161f;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.bench__table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.bench__table tr[data-warmup="true"] td {
+  color: var(--muted);
+}
+
+.bench__section {
+  margin: 2px 0 0;
+  color: #b9bdcf;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.bench__section[hidden] {
+  display: none;
+}
+
+.bench__history {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.bench__history[hidden] {
+  display: none;
+}
+
+.bench__history li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.bench__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+@media (max-width: 640px) {
+  .bench__buttons {
+    margin-left: 0;
+  }
+
+  .bench__table th,
+  .bench__table td {
+    padding: 5px 7px;
+  }
+}

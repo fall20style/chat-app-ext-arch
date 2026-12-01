@@ -2,6 +2,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { strFromU8, unzipSync } from 'fflate'
+import type { PluginKind } from '../core/client-plugin.ts'
 import type { Plugin } from '../core/kernel.ts'
 import type { ChatConfig } from '../server/config.ts'
 
@@ -34,6 +35,8 @@ export interface PluginPackageManifest {
   client?: string
   /** Stylesheets shipped for the client entry, e.g. `["client.css"]`. */
   styles?: string[]
+  /** UI the client entry contributes; defaults to `panel`. */
+  kind?: PluginKind
   apiVersion: number
 }
 
@@ -63,6 +66,8 @@ export interface ClientPluginAsset {
   entry: string
   /** Stylesheets relative to `directory`. */
   styles: readonly string[]
+  /** UI the client package contributes. */
+  kind: PluginKind
   /** Configured at boot, so the browser installs it on page load. */
   enabled: boolean
 }
@@ -256,6 +261,8 @@ export function parseManifest(raw: unknown, source: string): PluginPackageManife
   if (description !== undefined) manifest.description = description
   if (entry !== undefined) manifest.entry = entry
   if (client !== undefined) manifest.client = client
+  const kind = readKind(value['kind'], source)
+  if (kind !== undefined) manifest.kind = kind
 
   const styles = value['styles']
   if (styles !== undefined) {
@@ -394,10 +401,17 @@ function assetFor(
     directory,
     entry: client,
     styles: manifest.styles ?? [],
+    kind: manifest.kind ?? 'panel',
     enabled,
   }
   if (manifest.description !== undefined) asset.description = manifest.description
   return asset
+}
+
+function readKind(value: unknown, source: string): PluginKind | undefined {
+  if (value === undefined) return undefined
+  if (value === 'view' || value === 'panel') return value
+  throw new Error(`Plugin package "${source}": "kind" must be "view" or "panel"`)
 }
 
 function resolveArchivePath(spec: string, baseDir: string): string {

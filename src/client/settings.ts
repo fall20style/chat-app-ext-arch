@@ -134,7 +134,11 @@ function renderEntry(
   version.className = 'plugin__version'
   version.textContent = `v${entry.version}`
 
-  heading.append(name, version)
+  const kind = document.createElement('span')
+  kind.className = 'plugin__kind'
+  kind.textContent = entry.kind === 'view' ? '뷰' : '패널'
+
+  heading.append(name, version, kind)
   info.append(heading)
 
   if (entry.description !== undefined) {

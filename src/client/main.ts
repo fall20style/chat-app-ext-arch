@@ -6,7 +6,7 @@ import type {
 import type { ClientFrame, ServerFrame } from '../core/protocol.ts'
 import type { InboxEntry, Member } from '../core/types.ts'
 import { createDockHost } from './docks.ts'
-import { createClientPluginManager } from './plugins.ts'
+import { createClientPluginManager, type ClientPluginManager } from './plugins.ts'
 import { createSettingsView } from './settings.ts'
 
 const IDENTITY_KEY = 'echochat.participant'
@@ -79,6 +79,7 @@ let reconnectTimer: number | undefined
 let shuttingDown = false
 let noticeTimer: number | undefined
 let activeView: ActiveView | null = null
+let pluginManager: ClientPluginManager | null = null
 
 const memberListeners = new Set<(members: readonly Member[]) => void>()
 const messageListeners = new Set<(entries: readonly InboxEntry[]) => void>()
@@ -112,6 +113,12 @@ const clientApi: ChatClientApi = {
   },
   getMaxTextLength: () => state.maxTextLength,
   mountView,
+  getPlugins() {
+    if (pluginManager === null) {
+      throw new Error('클라이언트 플러그인 관리자가 아직 준비되지 않았습니다.')
+    }
+    return pluginManager
+  },
 }
 
 function required<T extends HTMLElement>(id: string): T {
@@ -366,7 +373,7 @@ setStatus('connecting')
 renderMembers()
 connect()
 
-const pluginManager = createClientPluginManager(clientApi)
+pluginManager = createClientPluginManager(clientApi)
 createSettingsView({
   root: elements.settings,
   trigger: elements.settingsOpen,

@@ -127,9 +127,29 @@ test('a client-only package loads without a server plugin', async (t) => {
       directory: join(dir, '.echochat', 'plugins', 'friends-package@0.1.0'),
       entry: 'client.mjs',
       styles: ['client.css'],
+      kind: 'panel',
       enabled: true,
     },
   ])
+})
+
+test('a client package declares the view kind it contributes', async (t) => {
+  const dir = await makeTempDir(t)
+  await writeArchive(dir, { ...CLIENT_MANIFEST, kind: 'view' }, CLIENT_FILES, 'view-package.zip')
+
+  const loaded = await loadPlugin('./view-package.zip', testConfig(), dir)
+  assert.equal(loaded.package?.manifest.kind, 'view')
+  assert.equal(clientAssetsOf([loaded])[0]?.kind, 'view')
+})
+
+test('an unknown client kind is rejected', async (t) => {
+  const dir = await makeTempDir(t)
+  await writeArchive(dir, { ...CLIENT_MANIFEST, kind: 'window' }, CLIENT_FILES, 'bad-kind.zip')
+
+  await assert.rejects(
+    loadPlugin('./bad-kind.zip', testConfig(), dir),
+    /"kind" must be "view" or "panel"/,
+  )
 })
 
 test('the server advertises and serves a client plugin package', async (t) => {
@@ -153,6 +173,7 @@ test('the server advertises and serves a client plugin package', async (t) => {
       description: 'client-only package',
       module: '/plugins/friends-package@0.1.0/client.mjs',
       styles: ['/plugins/friends-package@0.1.0/client.css'],
+      kind: 'panel',
       enabled: true,
     },
   ])
@@ -192,6 +213,7 @@ test('the catalog discovers client packages and reports broken archives', async 
       directory: join(dir, '.echochat', 'plugins', 'friends-package@0.1.0'),
       entry: 'client.mjs',
       styles: ['client.css'],
+      kind: 'panel',
       enabled: false,
     },
   ])

@@ -1,10 +1,17 @@
-import type { ChatClientApi, PanelHandle, ViewHandle } from '../core/client-plugin.ts'
+import type {
+  ChatClientApi,
+  PanelHandle,
+  PluginKind,
+  ViewHandle,
+} from '../core/client-plugin.ts'
 
 /** One client plugin the server advertises. */
 export interface ClientPluginEntry {
   name: string
   version: string
   description?: string
+  /** `view` takes the chat area; `panel` docks beside it. */
+  kind: PluginKind
   module: string
   styles: string[]
   /** Config enabled it, so it installs on page load. */
@@ -34,6 +41,7 @@ interface ServedClientPlugin {
   name: string
   version: string
   description?: string
+  kind?: PluginKind
   module: string
   styles: string[]
   enabled: boolean
@@ -136,6 +144,7 @@ export function createClientPluginManager(api: ChatClientApi): ClientPluginManag
         record.views.push(handle)
         return handle
       },
+      getPlugins: () => api.getPlugins(),
     }
   }
 
@@ -199,7 +208,7 @@ export function createClientPluginManager(api: ChatClientApi): ClientPluginManag
       if (initialized) return
       initialized = true
       const served = await fetchClientPlugins()
-      entries.push(...served.map((plugin) => ({ ...plugin, loaded: false })))
+      entries.push(...served.map((plugin) => ({ ...plugin, kind: plugin.kind ?? 'panel', loaded: false })))
       notify()
       for (const entry of entries) {
         if (entry.enabled) await install(entry)
@@ -229,6 +238,7 @@ function isServedClientPlugin(value: unknown): value is ServedClientPlugin {
     typeof entry['name'] === 'string' &&
     typeof entry['version'] === 'string' &&
     (entry['description'] === undefined || typeof entry['description'] === 'string') &&
+    (entry['kind'] === undefined || entry['kind'] === 'view' || entry['kind'] === 'panel') &&
     typeof entry['module'] === 'string' &&
     Array.isArray(entry['styles']) &&
     entry['styles'].every((style) => typeof style === 'string') &&

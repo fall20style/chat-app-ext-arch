@@ -54,6 +54,9 @@ src/
     llm-chat.client.ts       로컬 LLM / Mock AI 채팅 뷰 (브라우저 엔트리)
     llm-chat.client.css      AI 채팅 뷰 스타일
     llm-chat.core.ts         AI 채팅 설정, 요청/응답 변환, Mock 응답
+    plugin-bench.client.ts   플러그인 로드/언로드 메모리 벤치 뷰 (디버그)
+    plugin-bench.client.css  벤치 뷰 스타일
+    plugin-bench.core.ts     벤치 샘플 통계, 판정, 리포트 포맷
     catalog.ts           배포 패키지 목록과 버전
     package.ts           zip 매니페스트 검증 + 안전한 압축 해제 + 로드 + 카탈로그 탐색
     index.ts             내장 카탈로그 + 모듈/zip 로더
@@ -195,6 +198,7 @@ plugins_repo/
   friends-list-0.1.0.zip
   notes-0.1.0.zip
   llm-chat-0.1.0.zip
+  plugin-bench-0.1.0.zip
   README.md
 ```
 
@@ -203,12 +207,15 @@ plugins_repo/
 
 | 파일 | 역할 |
 | --- | --- |
-| `plugin.json` | `name`, `version`, `entry`/`client`, `styles`, `apiVersion` |
+| `plugin.json` | `name`, `version`, `entry`/`client`, `kind`, `styles`, `apiVersion` |
 | `plugin.mjs` | 서버 엔트리 (기본 export = `(config) => Plugin`) |
 | `client.mjs` | 브라우저 엔트리 (기본 export = `(api) => void \| cleanup`) |
 | `*.css` | 클라이언트 패널 스타일 |
 | `package.json` | 참고용 메타데이터 |
 | `README.md` | 패키지 설명 |
+
+클라이언트 패키지의 `kind`는 UI 종류를 정합니다. `view`는 메인 채팅 영역, `panel`은 좌/우 도크 패널이며,
+값이 없으면 `panel`로 봅니다. 목록에 없는 값은 패키지 로드 단계에서 거부됩니다.
 
 zip을 그대로 설정에 넣으면 됩니다.
 
@@ -240,7 +247,7 @@ zip을 그대로 설정에 넣으면 됩니다.
 
 1. 서버가 부팅 시 `plugins`에 설정된 zip을 `.echochat/plugins/<name>@<version>/`에 풀고 클라이언트 자산을 수집합니다.
 2. `pluginCatalog` 디렉터리도 스캔해 설정에 없는 클라이언트 zip을 **내려간 상태**(`enabled: false`)로 목록에 더합니다.
-3. 브라우저가 `/plugins/index.json`에서 `{ name, version, description, module, styles, enabled }` 목록을 읽습니다.
+3. 브라우저가 `/plugins/index.json`에서 `{ name, version, description, kind, module, styles, enabled }` 목록을 읽습니다.
 4. 설정에서 켜진(`enabled: true`) 플러그인만 모듈을 동적 import하고 CSS를 주입한 뒤 설치 함수를 호출합니다.
 
 ### 채팅 뷰 교체 (EchoChat ↔ LLM Chat)
@@ -303,6 +310,27 @@ zip을 그대로 설정에 넣으면 됩니다.
 - 연결 실패·타임아웃(60초)·모델 없음은 빨간 말풍선으로 표시되고, 확인할 항목과 Mock 모드 안내를 함께 보여줍니다.
 - 설정에서 내리면 AI 뷰만 사라집니다. `echochat`을 다시 불러오면 Echo 대화가 그대로 보입니다.
 
+### 플러그인 벤치 (디버그 뷰)
+
+`plugin-bench-0.1.0.zip`은 플러그인을 반복해서 불러오고 내리면서 메모리 사용량을 재는 **디버그 전용 뷰**입니다.
+기본 설정에는 넣지 않았고 카탈로그에만 있어, 설정 화면에서 직접 불러옵니다.
+
+1. 설정에서 현재 채팅 뷰를 내리고 `plugin-bench`를 불러옵니다 (뷰는 한 번에 하나만 켤 수 있음).
+2. 대상 플러그인, 반복 횟수(1–100), 사이클 사이 대기(0–2000ms)를 고르고 `시작`을 누릅니다.
+3. 사이클마다 대상을 불러오고 내린 뒤 힙, DOM 노드, 플러그인 스타일, 패널/뷰 수를 샘플로 남깁니다.
+4. `중지`는 남은 사이클을 건너뛰고, `리포트 복사`는 요약과 전체 샘플을 클립보드로 보냅니다. `초기화`는 결과를 비웁니다.
+
+- **패널 대상**(`friends-list`, `notes`)은 그 자리에서 켜고 끕니다. 측정이 끝나면 실행 전 상태로 되돌립니다.
+- **뷰 대상**(`echochat`, `llm-chat`)은 메인 영역을 하나만 쓸 수 있어서, 벤치가 사이클마다 잠시 내려갔다가
+  다시 붙습니다. 측정 중 화면이 깜빡이는 것은 정상입니다.
+- 첫 사이클은 모듈 import와 스타일 로딩 비용이 들어 **워밍업**으로 제외합니다. 판정은 나머지 사이클의
+  **사이클당 힙 증가 중간값**이 256 KiB를 넘을 때만 "누수 의심"입니다.
+- 같은 모듈은 두 번째 import부터 캐시되므로 모듈 재평가 비용은 다시 들어가지 않습니다. 이 벤치가 재는 것은
+  설치·정리 코드가 남기는 메모리입니다.
+- `performance.memory`는 Chromium 계열에만 있습니다. `--js-flags=--expose-gc`로 실행하면 샘플 전에 GC를 돌려
+  값이 더 안정적입니다. GC가 없으면 수집 시점에 따라 판정이 흔들릴 수 있습니다.
+- 벤치 자신의 UI는 DOM 노드 수에서 빼고, 표는 최근 20행만 보여줍니다. 전체 샘플은 복사한 리포트에 남습니다.
+
 ### 설정과 런타임 로드/언로드
 
 헤더 오른쪽 톱니바퀴 버튼을 누르면 설정 화면이 열립니다. **사용자 뷰** 목록에는 서버가 광고하는
@@ -315,10 +343,11 @@ zip을 그대로 설정에 넣으면 됩니다.
   그 뷰를 먼저 내려야 합니다.
 - 서버 플러그인(`router`, `history`)은 부팅 시 로드되므로 설정 화면에서는 안내만 하고, 교체하려면 서버를 재시작합니다.
 
-`notes-0.1.0.zip`은 설정 화면을 시험하기 위한 카탈로그 전용 뷰입니다. 왼쪽 도크에 메모 패널을 붙이고
+`notes-0.1.0.zip`은 설정 화면을 시험하기 위한 카탈로그 전용 패널입니다. 왼쪽 도크에 메모 패널을 붙이고
 입력 내용을 `localStorage`에 저장합니다. `plugins`에는 넣지 않았으므로 부팅 직후에는 내려가 있습니다.
 `llm-chat-0.1.0.zip`도 카탈로그에만 있어, 설정에서 불러오면 기본 `echochat` 뷰 대신 AI 채팅이 붙습니다.
-두 채팅 뷰는 한 번에 하나만 켤 수 있습니다.
+두 채팅 뷰는 한 번에 하나만 켤 수 있습니다. `plugin-bench-0.1.0.zip`도 카탈로그 전용이며, 로드/언로드
+메모리를 재는 디버그 뷰입니다.
 
 ```json
 "pluginCatalog": "plugins_repo"
@@ -351,7 +380,8 @@ export default function install(api: ChatClientApi): (() => void) | void {
 
 메인 채팅 뷰를 제공하려면 `api.mountView({ id, render })`를 씁니다. 한 번에 하나만 마운트되고,
 `getMessages`/`onMessages`/`sendMessage`/`isConnected`/`onConnection`/`getMaxTextLength`로 셸의 메시지 상태와
-전송을 사용합니다. `echochat.client.ts`가 기본 뷰 구현입니다.
+전송을 사용합니다. `echochat.client.ts`가 기본 뷰 구현입니다. `api.getPlugins()`는 이 탭의 플러그인
+목록과 로드/언로드를 노출하므로, 벤치 같은 도구 플러그인이 다른 플러그인을 켜고 끌 수 있습니다.
 
 `render`가 반환한 함수는 뷰나 패널이 제거될 때 구독 정리에 사용됩니다. 설치 함수가 정리 함수를 반환하면
 설정에서 플러그인을 내릴 때 함께 실행됩니다. `mountView`/`mountPanel`과 구독으로 만든 것은 매니저가 추적하므로
@@ -392,6 +422,7 @@ zip에 선언된 `client`/`styles`만 서빙됩니다.
 - 클라이언트 전용 zip 로딩, `/plugins/index.json`·모듈·CSS 서빙, 플러그인 경로 탈출 차단
 - 카탈로그 탐색, 설정에 없는 뷰의 `enabled: false` 노출, 깨진 zip 경고, 설정된 뷰와의 병합
 - AI 채팅 설정 병합, Ollama/OpenAI 요청 경로 정규화, 응답 파싱, 오류 메시지, Mock 응답의 결정성
+- 플러그인 벤치의 입력 범위, 워밍업 제외, 중간값 기반 누수 판정, 바이트/델타 포맷, 리포트 형식
 - 정적 파일 서빙과 경로 탈출 차단
 
 ## 알려진 한계
@@ -403,3 +434,4 @@ zip에 선언된 `client`/`styles`만 서빙됩니다.
 - 메인 채팅 뷰는 한 번에 하나만 켤 수 있습니다. 다른 뷰를 쓰려면 기존 뷰를 먼저 내려야 합니다.
 - AI 채팅은 서버 프록시 없이 브라우저에서 로컬 모델로 직접 요청하므로, 모델 서버의 CORS 설정이 필요합니다.
 - AI 채팅은 스트리밍 없이 한 번에 응답을 받고, 대화는 이 브라우저의 `localStorage`에만 남습니다.
+- 플러그인 벤치의 힙 측정은 Chromium의 `performance.memory`에 의존하고, GC를 강제하지 않으면 값이 흔들립니다.

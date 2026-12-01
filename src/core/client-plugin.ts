@@ -33,6 +33,34 @@ export interface ViewHandle {
   remove(): void
 }
 
+/** UI a client plugin contributes: the main chat area or a docked panel. */
+export type PluginKind = 'view' | 'panel'
+
+/** One client plugin as reported to other plugins. */
+export interface PluginSummary {
+  name: string
+  version: string
+  description?: string
+  /** `view` takes the chat area; `panel` docks beside it. */
+  kind: PluginKind
+  /** Config enabled it, so it installs on page load. */
+  enabled: boolean
+  /** Currently installed in this tab. */
+  loaded: boolean
+  /** Last install failure; cleared by a successful load. */
+  error?: string
+}
+
+/** Runtime control over the client plugins of this tab. */
+export interface PluginControl {
+  /** Snapshot of advertised plugins and their current state. */
+  list(): PluginSummary[]
+  /** Install one plugin; resolves even when installation fails. */
+  load(name: string): Promise<void>
+  /** Remove the plugin's view, panels, subscriptions, and styles. */
+  unload(name: string): void
+}
+
 /** What a client plugin may use while it is installed. */
 export interface ChatClientApi {
   /** The current participant, once the server greeted this connection. */
@@ -57,6 +85,8 @@ export interface ChatClientApi {
   getMaxTextLength(): number
   /** Mount the main chat view; only one view may be active at a time. */
   mountView(options: ViewOptions): ViewHandle
+  /** Inspect and toggle the client plugins installed in this tab. */
+  getPlugins(): PluginControl
 }
 
 /**
