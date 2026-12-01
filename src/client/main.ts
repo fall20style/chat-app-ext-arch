@@ -1,4 +1,8 @@
-import type { ChatClientApi } from '../core/client-plugin.ts'
+import type {
+  ChatClientApi,
+  ViewHandle,
+  ViewOptions,
+} from '../core/client-plugin.ts'
 import type { ClientFrame, ServerFrame } from '../core/protocol.ts'
 import type { InboxEntry, Member } from '../core/types.ts'
 import { createDockHost } from './docks.ts'
@@ -10,20 +14,16 @@ const NAME_KEY = 'echochat.name'
 const RECONNECT_BASE_MS = 600
 const RECONNECT_MAX_MS = 8_000
 const NAME_MAX_LENGTH = 24
-const COMPOSER_MAX_HEIGHT = 140
+const DEFAULT_MAX_TEXT_LENGTH = 4_000
 
 interface Elements {
   status: HTMLElement
   statusText: HTMLElement
   routerName: HTMLElement
   members: HTMLElement
-  messages: HTMLElement
-  list: HTMLElement
-  empty: HTMLElement
   notice: HTMLElement
-  composer: HTMLFormElement
-  input: HTMLTextAreaElement
-  send: HTMLButtonElement
+  view: HTMLElement
+  viewEmpty: HTMLElement
   dockLeft: HTMLElement
   dockRight: HTMLElement
   settings: HTMLElement
@@ -38,7 +38,15 @@ interface Identity {
 interface State {
   self: Member | null
   members: Member[]
+  entries: InboxEntry[]
   connected: boolean
+  maxTextLength: number
+}
+
+interface ActiveView {
+  id: string
+  element: HTMLElement
+  cleanup: (() => void) | undefined
 }
 
 const elements = {
@@ -46,13 +54,9 @@ const elements = {
   statusText: required<HTMLElement>('status-text'),
   routerName: required<HTMLElement>('router-name'),
   members: required<HTMLElement>('members'),
-  messages: required<HTMLElement>('messages'),
-  list: required<HTMLElement>('message-list'),
-  empty: required<HTMLElement>('empty'),
   notice: required<HTMLElement>('notice'),
-  composer: required<HTMLFormElement>('composer'),
-  input: required<HTMLTextAreaElement>('input'),
-  send: required<HTMLButtonElement>('send'),
+  view: required<HTMLElement>('chat-view'),
+  viewEmpty: required<HTMLElement>('chat-view-empty'),
   dockLeft: required<HTMLElement>('dock-left'),
   dockRight: required<HTMLElement>('dock-right'),
   settings: required<HTMLElement>('settings'),
@@ -62,23 +66,23 @@ const elements = {
 const state: State = {
   self: null,
   members: [],
+  entries: [],
   connected: false,
+  maxTextLength: DEFAULT_MAX_TEXT_LENGTH,
 }
 
 const identity = loadIdentity()
-const timeFormat = new Intl.DateTimeFormat('ko-KR', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-})
 
 let socket: WebSocket | null = null
 let reconnectAttempt = 0
 let reconnectTimer: number | undefined
 let shuttingDown = false
 let noticeTimer: number | undefined
+let activeView: ActiveView | null = null
 
 const memberListeners = new Set<(members: readonly Member[]) => void>()
+const messageListeners = new Set<(entries: readonly InboxEntry[]) => void>()
+const connectionListeners = new Set<(connected: boolean) => void>()
 const docks = createDockHost({ left: elements.dockLeft, right: elements.dockRight })
 
 const clientApi: ChatClientApi = {
@@ -91,6 +95,23 @@ const clientApi: ChatClientApi = {
     }
   },
   mountPanel: (options) => docks.mountPanel(options),
+  getMessages: () => state.entries,
+  onMessages(listener) {
+    messageListeners.add(listener)
+    return () => {
+      messageListeners.delete(listener)
+    }
+  },
+  sendMessage,
+  isConnected: () => state.connected,
+  onConnection(listener) {
+    connectionListeners.add(listener)
+    return () => {
+      connectionListeners.delete(listener)
+    }
+  },
+  getMaxTextLength: () => state.maxTextLength,
+  mountView,
 }
 
 function required<T extends HTMLElement>(id: string): T {
@@ -162,7 +183,7 @@ function connect(): void {
     reconnectAttempt = 0
     state.connected = true
     setStatus('open')
-    updateSendState()
+    notifyConnection()
   })
 
   next.addEventListener('message', (event) => {
@@ -179,7 +200,7 @@ function connect(): void {
   next.addEventListener('close', () => {
     state.connected = false
     setStatus('closed')
-    updateSendState()
+    notifyConnection()
     if (!shuttingDown) scheduleReconnect()
   })
 
@@ -203,15 +224,17 @@ function handleFrame(frame: ServerFrame): void {
     case 'hello': {
       state.self = frame.self
       state.members = frame.members
+      state.maxTextLength = frame.limits.maxTextLength
       elements.routerName.textContent = frame.router
-      elements.input.maxLength = frame.limits.maxTextLength
       renderMembers()
       notifyMembers()
-      renderHistory(frame.history)
+      state.entries = frame.history
+      notifyMessages()
       return
     }
     case 'message': {
-      appendEntry({ kind: frame.kind, message: frame.message })
+      state.entries = [...state.entries, { kind: frame.kind, message: frame.message }]
+      notifyMessages()
       return
     }
     case 'members': {
@@ -257,46 +280,56 @@ function notifyMembers(): void {
   for (const listener of memberListeners) listener(state.members)
 }
 
-function renderHistory(history: InboxEntry[]): void {
-  elements.list.replaceChildren(...history.map(messageElement))
-  elements.empty.hidden = history.length > 0
-  elements.messages.scrollTop = elements.messages.scrollHeight
+function notifyMessages(): void {
+  for (const listener of messageListeners) listener(state.entries)
 }
 
-function appendEntry(entry: InboxEntry): void {
-  const nearBottom =
-    elements.messages.scrollHeight - elements.messages.scrollTop - elements.messages.clientHeight < 80
-  elements.list.append(messageElement(entry))
-  elements.empty.hidden = true
-  if (nearBottom) elements.messages.scrollTop = elements.messages.scrollHeight
+function notifyConnection(): void {
+  for (const listener of connectionListeners) listener(state.connected)
 }
 
-function messageElement(entry: InboxEntry): HTMLLIElement {
-  const item = document.createElement('li')
-  item.className = `msg msg--${entry.kind}`
+function sendMessage(text: string): boolean {
+  const trimmed = text.trim()
+  if (trimmed.length === 0 || trimmed.length > state.maxTextLength) return false
+  if (!socket || socket.readyState !== WebSocket.OPEN) return false
+  const frame: ClientFrame = { type: 'send', text: trimmed }
+  socket.send(JSON.stringify(frame))
+  return true
+}
 
-  const meta = document.createElement('div')
-  meta.className = 'msg__meta'
-
-  if (entry.kind !== 'self') {
-    const author = document.createElement('span')
-    author.className = 'msg__author'
-    author.textContent = entry.message.author.name
-    meta.append(author)
+function mountView(options: ViewOptions): ViewHandle {
+  if (activeView !== null) {
+    throw new Error(
+      `채팅 뷰 "${activeView.id}"이(가) 이미 설치되어 있습니다. 그 플러그인을 먼저 내리세요.`,
+    )
   }
 
-  const time = document.createElement('time')
-  time.className = 'msg__time'
-  time.dateTime = entry.message.sentAt
-  time.textContent = timeFormat.format(new Date(entry.message.sentAt))
-  meta.append(time)
+  const element = document.createElement('section')
+  element.className = 'view'
+  element.dataset['viewId'] = options.id
+  elements.view.append(element)
+  elements.viewEmpty.hidden = true
 
-  const text = document.createElement('p')
-  text.className = 'msg__text'
-  text.textContent = entry.message.text
+  let cleanup: (() => void) | undefined
+  try {
+    const result = options.render(element)
+    if (typeof result === 'function') cleanup = result
+  } catch (error) {
+    element.remove()
+    elements.viewEmpty.hidden = false
+    throw error
+  }
 
-  item.append(meta, text)
-  return item
+  activeView = { id: options.id, element, cleanup }
+  return {
+    remove() {
+      if (activeView?.element !== element) return
+      activeView.cleanup?.()
+      element.remove()
+      activeView = null
+      elements.viewEmpty.hidden = false
+    },
+  }
 }
 
 function hueFor(id: string): string {
@@ -313,44 +346,6 @@ function showNotice(message: string): void {
     elements.notice.hidden = true
   }, 4_000)
 }
-
-function submit(): void {
-  const text = elements.input.value.trim()
-  if (text.length === 0 || !socket || socket.readyState !== WebSocket.OPEN) return
-  const frame: ClientFrame = { type: 'send', text }
-  socket.send(JSON.stringify(frame))
-  elements.input.value = ''
-  resizeInput()
-  updateSendState()
-  elements.input.focus()
-}
-
-function updateSendState(): void {
-  elements.send.disabled = !state.connected || elements.input.value.trim().length === 0
-}
-
-function resizeInput(): void {
-  elements.input.style.height = 'auto'
-  elements.input.style.height = `${Math.min(elements.input.scrollHeight, COMPOSER_MAX_HEIGHT)}px`
-}
-
-elements.composer.addEventListener('submit', (event) => {
-  event.preventDefault()
-  submit()
-})
-
-elements.input.addEventListener('input', () => {
-  resizeInput()
-  updateSendState()
-})
-
-elements.input.addEventListener('keydown', (event) => {
-  // Korean IME composition commits with Enter; only send after composition ends.
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-    event.preventDefault()
-    submit()
-  }
-})
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && !state.connected) {
@@ -369,7 +364,6 @@ window.addEventListener('beforeunload', () => {
 
 setStatus('connecting')
 renderMembers()
-updateSendState()
 connect()
 
 const pluginManager = createClientPluginManager(clientApi)

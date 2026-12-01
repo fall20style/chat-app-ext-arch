@@ -1,18 +1,14 @@
-@media (min-width: 961px) {
-  .dock:has(.panel[data-panel-id="llm-chat"]) {
-    width: 300px;
-  }
-}
-
-.panel__body.llm-chat-host {
-  padding: 0;
+.view.llm-chat-host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   overflow: hidden;
 }
 
 .llm-chat {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  height: 100%;
   min-height: 0;
 }
 

@@ -1,4 +1,4 @@
-import type { ChatClientApi, PanelHandle } from '../core/client-plugin.ts'
+import type { ChatClientApi, PanelHandle, ViewHandle } from '../core/client-plugin.ts'
 
 /** One client plugin the server advertises. */
 export interface ClientPluginEntry {
@@ -41,6 +41,7 @@ interface ServedClientPlugin {
 
 interface InstalledPlugin {
   panels: PanelHandle[]
+  views: ViewHandle[]
   cleanups: Array<() => void>
   styles: string[]
 }
@@ -116,17 +117,37 @@ export function createClientPluginManager(api: ChatClientApi): ClientPluginManag
         record.panels.push(handle)
         return handle
       },
+      getMessages: () => api.getMessages(),
+      onMessages(listener) {
+        const unsubscribe = api.onMessages(listener)
+        record.cleanups.push(unsubscribe)
+        return unsubscribe
+      },
+      sendMessage: (text) => api.sendMessage(text),
+      isConnected: () => api.isConnected(),
+      onConnection(listener) {
+        const unsubscribe = api.onConnection(listener)
+        record.cleanups.push(unsubscribe)
+        return unsubscribe
+      },
+      getMaxTextLength: () => api.getMaxTextLength(),
+      mountView(options) {
+        const handle = api.mountView(options)
+        record.views.push(handle)
+        return handle
+      },
     }
   }
 
   function releaseInstalled(record: InstalledPlugin): void {
     for (const cleanup of record.cleanups.reverse()) cleanup()
     for (const panel of record.panels) panel.remove()
+    for (const view of record.views) view.remove()
     for (const href of record.styles) releaseStyle(href)
   }
 
   async function install(entry: ClientPluginEntry): Promise<void> {
-    const record: InstalledPlugin = { panels: [], cleanups: [], styles: [] }
+    const record: InstalledPlugin = { panels: [], views: [], cleanups: [], styles: [] }
     try {
       for (const href of entry.styles) acquireStyle(href, record)
       const module = (await import(entry.module)) as { default?: unknown }

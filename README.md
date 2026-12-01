@@ -1,9 +1,9 @@
 # EchoChat
 
-TypeScript로 만든 채팅 앱입니다. 지금은 **혼자 메시지를 보내면 Echo가 같은 내용을 돌려주는** 1인 모드로 동작하고,
-같은 서버를 **라우터 플러그인 교체만으로** 여러 명 채팅으로 바꿀 수 있게 설계했습니다. 친구 목록 패널과
-로컬 LLM용 **AI 채팅 패널**도 **클라이언트 플러그인 zip**으로 추가되어 좌/우 도크에 붙고, 설정 화면에서
-zip으로 배포된 사용자 뷰를 서버 재시작 없이 **불러오고 내릴 수 있습니다**.
+TypeScript로 만든 채팅 앱입니다. 기본 **EchoChat 뷰**는 혼자 메시지를 보내면 Echo가 같은 내용을 돌려주고,
+같은 서버를 **라우터 플러그인 교체만으로** 여러 명 채팅으로 바꿀 수 있습니다. 메인 채팅 뷰 자체도
+**클라이언트 플러그인 zip**이라 **AI 채팅 뷰(LLM Chat)로 교체**할 수 있고, 친구 목록 패널은 좌/우 도크에 붙습니다.
+설정 화면에서는 zip으로 배포된 뷰를 서버 재시작 없이 **불러오고 내릴 수 있습니다**.
 
 - 서버: Node.js + `ws` (WebSocket), 별도 빌드 없이 TypeScript를 그대로 실행
 - 클라이언트: TypeScript + DOM, esbuild로 번들
@@ -40,17 +40,19 @@ src/
     services.ts          ServiceMap + MessageRouter / HistoryStore 인터페이스
     kernel.ts            플러그인 커널 (effect, provide, get, dispose)
     protocol.ts          WebSocket 프레임 검증
-    client-plugin.ts     클라이언트 플러그인 API (mountPanel, onMembers)
+    client-plugin.ts     클라이언트 플러그인 API (mountView, mountPanel, 메시지/연결)
   plugins/
     history-memory.ts    참여자별 인메모리 히스토리
     router-echo.ts       기본값: 보낸 사람에게 Echo 응답
     router-broadcast.ts  확장 예시: 다른 모든 참여자에게 전달
+    echochat.client.ts       기본 Echo 채팅 뷰 (브라우저 엔트리)
+    echochat.client.css      채팅 뷰 레이아웃
     friends-list.client.ts   친구 목록 패널 (브라우저 엔트리)
     friends-list.client.css  패널 스타일
     notes.client.ts          메모 패널 (카탈로그 전용 브라우저 엔트리)
     notes.client.css         메모 패널 스타일
-    llm-chat.client.ts       로컬 LLM / Mock AI 채팅 패널 (브라우저 엔트리)
-    llm-chat.client.css      AI 채팅 패널 스타일
+    llm-chat.client.ts       로컬 LLM / Mock AI 채팅 뷰 (브라우저 엔트리)
+    llm-chat.client.css      AI 채팅 뷰 스타일
     llm-chat.core.ts         AI 채팅 설정, 요청/응답 변환, Mock 응답
     catalog.ts           배포 패키지 목록과 버전
     package.ts           zip 매니페스트 검증 + 안전한 압축 해제 + 로드 + 카탈로그 탐색
@@ -60,7 +62,7 @@ src/
     server.ts            HTTP 정적 서빙 + WebSocket 세션/전달 + 플러그인 자산
     main.ts              부트스트랩
   client/
-    main.ts              연결, 재연결, 렌더링
+    main.ts              연결, 재연결, 메시지 상태, 뷰/패널 호스팅
     docks.ts             좌/우 도크와 패널 위치 기억
     plugins.ts           클라이언트 플러그인 런타임 로더 (load/unload)
     settings.ts          설정 화면과 플러그인 목록
@@ -97,8 +99,8 @@ scripts/
   "plugins": [
     "history-memory",
     "router-echo",
-    "plugins_repo/friends-list-0.1.0.zip",
-    "plugins_repo/llm-chat-0.1.0.zip"
+    "plugins_repo/echochat-0.1.0.zip",
+    "plugins_repo/friends-list-0.1.0.zip"
   ],
   "pluginCatalog": "plugins_repo",
   "historyCapacity": 200,
@@ -117,6 +119,20 @@ scripts/
 
 `friends-list` zip을 빼면 친구 패널만 사라지고 채팅은 그대로 동작합니다. UI 확장도 설정만으로 켜고 끌 수 있습니다.
 서버를 다시 시작하지 않고 이 탭에서만 잠시 내리려면 헤더의 톱니바퀴(설정)를 여세요.
+
+채팅 뷰를 AI 채팅으로 교체:
+
+```json
+"plugins": [
+  "history-memory",
+  "router-echo",
+  "plugins_repo/llm-chat-0.1.0.zip",
+  "plugins_repo/friends-list-0.1.0.zip"
+]
+```
+
+`echochat`과 `llm-chat`은 메인 채팅 영역을 차지하는 뷰 플러그인이라 한 번에 하나만 켭니다.
+아래 **채팅 뷰 교체** 절에서 실행 중 교체 방법을 설명합니다.
 
 ### 내장 플러그인
 
@@ -175,6 +191,7 @@ plugins_repo/
   history-memory-0.1.0.zip
   router-echo-0.1.0.zip
   router-broadcast-0.1.0.zip
+  echochat-0.1.0.zip
   friends-list-0.1.0.zip
   notes-0.1.0.zip
   llm-chat-0.1.0.zip
@@ -226,13 +243,47 @@ zip을 그대로 설정에 넣으면 됩니다.
 3. 브라우저가 `/plugins/index.json`에서 `{ name, version, description, module, styles, enabled }` 목록을 읽습니다.
 4. 설정에서 켜진(`enabled: true`) 플러그인만 모듈을 동적 import하고 CSS를 주입한 뒤 설치 함수를 호출합니다.
 
+### 채팅 뷰 교체 (EchoChat ↔ LLM Chat)
+
+메인 채팅 영역은 `api.mountView`로 붙는 클라이언트 플러그인입니다. 기본값은 `echochat-0.1.0.zip`이고,
+`llm-chat-0.1.0.zip`으로 바꾸면 같은 자리에 AI 채팅이 들어옵니다. 한 번에 하나만 마운트됩니다.
+
+- `echochat`: 서버가 보낸 메시지·Echo 응답을 그리고, 입력을 서버로 보냅니다.
+- `llm-chat`: 로컬 LLM 또는 Mock 테스트와 대화합니다.
+
+설정 파일에서 교체하려면 `plugins`의 뷰 zip만 바꾸고 서버를 다시 시작합니다. `echochat`은 카탈로그에 남으므로
+나중에 설정 화면에서 다시 불러올 수 있습니다.
+
+```json
+"plugins": [
+  "history-memory",
+  "router-echo",
+  "plugins_repo/llm-chat-0.1.0.zip",
+  "plugins_repo/friends-list-0.1.0.zip"
+]
+```
+
+실행 중 교체는 설정 화면에서 합니다.
+
+1. `echochat`의 `내리기`를 누르면 메인 영역에 "채팅 뷰 플러그인이 없습니다" 안내가 나옵니다.
+2. `llm-chat`의 `불러오기`를 누르면 AI 채팅 뷰가 같은 자리에 붙습니다.
+3. 되돌리려면 반대로 내리고 불러옵니다.
+
+이미 뷰가 있는데 다른 뷰를 불러오면 `채팅 뷰 "echochat"이(가) 이미 설치되어 있습니다` 오류가 목록에 표시되고
+기존 뷰는 그대로 유지됩니다. 메시지와 히스토리는 셸과 서버에 남아 있으므로 뷰를 바꿔도 Echo 대화는 사라지지 않습니다.
+
 ### AI 채팅 (로컬 LLM + Mock 테스트)
 
-`llm-chat-0.1.0.zip`은 왼쪽 도크에 `AI 채팅` 패널을 붙입니다. 로컬 LLM과 대화하되, 모델이 없어도
+`llm-chat-0.1.0.zip`은 메인 채팅 영역을 AI 채팅 뷰로 바꿉니다. 로컬 LLM과 대화하되, 모델이 없어도
 바로 시험할 수 있도록 **Mock 테스트 모드**가 기본값입니다.
 
 ```json
-"plugins": ["history-memory", "router-echo", "plugins_repo/llm-chat-0.1.0.zip"]
+"plugins": [
+  "history-memory",
+  "router-echo",
+  "plugins_repo/llm-chat-0.1.0.zip",
+  "plugins_repo/friends-list-0.1.0.zip"
+]
 ```
 
 | 모드 | 호출 | 기본 주소 / 모델 |
@@ -241,7 +292,7 @@ zip을 그대로 설정에 넣으면 됩니다.
 | `Ollama` | `POST <주소>/api/chat` | `http://127.0.0.1:11434` / `llama3.2` |
 | `OpenAI 호환` | `POST <주소>/v1/chat/completions` | `http://127.0.0.1:1234/v1` / `local-model` |
 
-- 패널 위쪽 `모드` 선택으로 백엔드를 바꾸고, `연결 설정`을 펼쳐 주소와 모델을 고칩니다.
+- 뷰 위쪽 `모드` 선택으로 백엔드를 바꾸고, `연결 설정`을 펼쳐 주소와 모델을 고칩니다.
   주소는 베이스 URL, `/api`, 전체 채팅 경로 중 무엇이든 받습니다.
 - Mock 모드는 같은 입력에 항상 같은 답을 돌려주므로 로컬 모델 없이 화면과 흐름을 확인할 수 있습니다.
 - 설정과 대화는 각각 `echochat.llm-chat.settings`, `echochat.llm-chat.history`에 저장됩니다.
@@ -250,7 +301,7 @@ zip을 그대로 설정에 넣으면 됩니다.
   Ollama는 `OLLAMA_ORIGINS=http://127.0.0.1:4310`, LM Studio 같은 OpenAI 호환 서버는 서버 설정에서
   같은 출처를 허용하세요.
 - 연결 실패·타임아웃(60초)·모델 없음은 빨간 말풍선으로 표시되고, 확인할 항목과 Mock 모드 안내를 함께 보여줍니다.
-- zip을 빼거나 설정에서 내리면 패널만 사라지고 채팅·라우팅은 그대로입니다.
+- 설정에서 내리면 AI 뷰만 사라집니다. `echochat`을 다시 불러오면 Echo 대화가 그대로 보입니다.
 
 ### 설정과 런타임 로드/언로드
 
@@ -258,14 +309,16 @@ zip을 그대로 설정에 넣으면 됩니다.
 클라이언트 플러그인이 모두 나오고, 각 항목의 `불러오기`/`내리기` 버튼으로 이 탭에서만 즉시 켜고 끌 수 있습니다.
 
 - `enabled: true`인 플러그인은 페이지를 열 때 자동으로 설치됩니다. 설정에서 내리면 새로고침 전까지 유지됩니다.
-- `enabled: false`인 카탈로그 플러그인은 `불러오기`를 눌러야 패널이 붙습니다. 새로고침하면 다시 내려간 상태로 돌아갑니다.
-- 내리면 그 플러그인이 만든 패널, `onMembers` 구독, 주입한 `<link>`까지 함께 정리됩니다.
-- 설치가 실패하면 목록에 오류가 표시되고 채팅과 다른 플러그인은 계속 동작합니다.
+- `enabled: false`인 카탈로그 플러그인은 `불러오기`를 눌러야 뷰나 패널이 붙습니다. 새로고침하면 다시 내려간 상태로 돌아갑니다.
+- 내리면 그 플러그인이 만든 뷰·패널, `onMembers`/`onMessages`/`onConnection` 구독, 주입한 `<link>`까지 함께 정리됩니다.
+- 설치가 실패하면 목록에 오류가 표시되고 채팅과 다른 플러그인은 계속 동작합니다. 이미 다른 채팅 뷰가 켜져 있으면
+  그 뷰를 먼저 내려야 합니다.
 - 서버 플러그인(`router`, `history`)은 부팅 시 로드되므로 설정 화면에서는 안내만 하고, 교체하려면 서버를 재시작합니다.
 
 `notes-0.1.0.zip`은 설정 화면을 시험하기 위한 카탈로그 전용 뷰입니다. 왼쪽 도크에 메모 패널을 붙이고
 입력 내용을 `localStorage`에 저장합니다. `plugins`에는 넣지 않았으므로 부팅 직후에는 내려가 있습니다.
-`llm-chat-0.1.0.zip`은 설정에 넣어 두어 AI 채팅 패널이 바로 보이고, 같은 목록에서 내렸다 다시 불러올 수 있습니다.
+`llm-chat-0.1.0.zip`도 카탈로그에만 있어, 설정에서 불러오면 기본 `echochat` 뷰 대신 AI 채팅이 붙습니다.
+두 채팅 뷰는 한 번에 하나만 켤 수 있습니다.
 
 ```json
 "pluginCatalog": "plugins_repo"
@@ -296,8 +349,12 @@ export default function install(api: ChatClientApi): (() => void) | void {
 }
 ```
 
-`render`가 반환한 함수는 패널이 제거될 때 구독 정리에 사용됩니다. 설치 함수가 정리 함수를 반환하면
-설정에서 플러그인을 내릴 때 함께 실행됩니다. `mountPanel`과 `onMembers`로 만든 것은 매니저가 추적하므로
+메인 채팅 뷰를 제공하려면 `api.mountView({ id, render })`를 씁니다. 한 번에 하나만 마운트되고,
+`getMessages`/`onMessages`/`sendMessage`/`isConnected`/`onConnection`/`getMaxTextLength`로 셸의 메시지 상태와
+전송을 사용합니다. `echochat.client.ts`가 기본 뷰 구현입니다.
+
+`render`가 반환한 함수는 뷰나 패널이 제거될 때 구독 정리에 사용됩니다. 설치 함수가 정리 함수를 반환하면
+설정에서 플러그인을 내릴 때 함께 실행됩니다. `mountView`/`mountPanel`과 구독으로 만든 것은 매니저가 추적하므로
 따로 정리하지 않아도 됩니다. 서버는 패키지 디렉터리 밖으로 벗어나는 요청을 403으로 거부하므로,
 zip에 선언된 `client`/`styles`만 서빙됩니다.
 
@@ -305,7 +362,7 @@ zip에 선언된 `client`/`styles`만 서빙됩니다.
 
 - **다른 전달 규칙**: 방/채널 라우터, DM 라우터, 특정 사용자만 받는 라우터를 같은 `MessageRouter`로 구현
 - **서버 쪽 AI 응답**: `route`가 비동기이므로 LLM 호출 후 `kind: 'direct'` 응답을 반환 가능
-  (지금의 `llm-chat`은 브라우저에서 로컬 모델을 직접 호출하는 클라이언트 패널)
+  (지금의 `llm-chat`은 브라우저에서 로컬 모델을 직접 호출하는 클라이언트 뷰)
 - **히스토리 영속화**: `HistoryStore`를 SQLite/Redis 구현으로 교체 (`history-memory` 대신 새 플러그인)
 - **서비스 추가**: `ServiceMap`에 이름을 추가하고 `provide`/`get`으로 연결
 
@@ -315,7 +372,7 @@ zip에 선언된 `client`/`styles`만 서빙됩니다.
   두 사용자를 흉내 낼 수 있습니다. 같은 탭에서 재연결하면 id가 유지되어 받았던 메시지가 재생됩니다.
 - 표시 이름은 `localStorage`에 저장되고, `?name=`은 그 탭에서만 우선합니다 (저장된 기본 이름은 덮어쓰지 않음).
 - 클라이언트 플러그인은 `/plugins/index.json` 목록을 읽어 동적 import하며, 모듈 로드나 설치가 실패하면
-  해당 패널만 건너뛰고 채팅은 계속 동작합니다. 설정 화면의 로드/언로드도 같은 목록을 사용합니다.
+  해당 뷰나 패널만 건너뛰고 채팅은 계속 동작합니다. 설정 화면의 로드/언로드도 같은 목록을 사용합니다.
 - 연결이 끊기면 0.6초부터 최대 8초까지 지수 백오프로 재연결합니다.
 - 서버는 WebSocket 경계에서 프레임을 검증합니다: JSON 여부, `type`, 문자열 길이(설정값), 공백-only 거부.
   거부 사유는 `error` 프레임의 코드(`invalid_frame`, `message_rejected`, `route_failed`)로 전달됩니다.
@@ -343,5 +400,6 @@ zip에 선언된 `client`/`styles`만 서빙됩니다.
 - 인증이 없습니다. 참여자 id와 이름은 클라이언트가 보내는 값을 신뢰합니다 (데모 범위).
 - 방/채널 개념이 없어 접속자 전체가 한 공간입니다.
 - 참여자 목록은 현재 접속 중인 소켓 기준입니다.
+- 메인 채팅 뷰는 한 번에 하나만 켤 수 있습니다. 다른 뷰를 쓰려면 기존 뷰를 먼저 내려야 합니다.
 - AI 채팅은 서버 프록시 없이 브라우저에서 로컬 모델로 직접 요청하므로, 모델 서버의 CORS 설정이 필요합니다.
 - AI 채팅은 스트리밍 없이 한 번에 응답을 받고, 대화는 이 브라우저의 `localStorage`에만 남습니다.

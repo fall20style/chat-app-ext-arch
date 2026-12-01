@@ -155,7 +155,7 @@ body {
   height: 100%;
   flex: 0 1 760px;
   display: grid;
-  grid-template-rows: auto auto 1fr auto auto auto;
+  grid-template-rows: auto auto 1fr;
   gap: 0;
   padding: 20px 20px 16px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.015));
@@ -321,6 +321,41 @@ body {
   50% {
     opacity: 0.35;
   }
+}
+
+/* Chat view --------------------------------------------------------------- */
+
+.chat-area {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chat-view {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.chat-view > .view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.chat-view__empty {
+  margin: auto;
+  max-width: 320px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+.chat-view__empty[hidden] {
+  display: none;
 }
 
 /* Members ----------------------------------------------------------------- */

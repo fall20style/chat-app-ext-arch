@@ -39,6 +39,13 @@ export const PLUGIN_PACKAGES: readonly PluginPackage[] = [
     entry: 'src/plugins/router-broadcast.ts',
   },
   {
+    name: 'echochat',
+    version: '0.1.0',
+    description: '기본 Echo 채팅 뷰입니다. 다른 채팅 뷰 플러그인과 교체할 수 있습니다.',
+    client: 'src/plugins/echochat.client.ts',
+    styles: ['src/plugins/echochat.client.css'],
+  },
+  {
     name: 'friends-list',
     version: '0.1.0',
     description: '접속 중인 친구 목록을 좌/우 도크에 붙이는 클라이언트 플러그인입니다.',
@@ -56,7 +63,7 @@ export const PLUGIN_PACKAGES: readonly PluginPackage[] = [
     name: 'llm-chat',
     version: '0.1.0',
     description:
-      '로컬 LLM과 대화하는 AI 채팅 패널입니다. 로컬 LLM이 없으면 Mock 테스트 모드로 동작합니다.',
+      '로컬 LLM과 대화하는 AI 채팅 뷰입니다. EchoChat 뷰와 교체할 수 있고, 로컬 LLM이 없으면 Mock 테스트 모드로 동작합니다.',
     client: 'src/plugins/llm-chat.client.ts',
     styles: ['src/plugins/llm-chat.client.css'],
   },

@@ -43,17 +43,17 @@ interface ChatMessage extends LlmChatMessage {
 }
 
 /**
- * AI chat panel.
+ * AI chat view.
  *
- * Client-only plugin: it docks a chat view to the left. The view can call a
- * local Ollama server or an OpenAI-compatible server directly from the browser,
- * and falls back to a deterministic Mock mode when no model is available.
+ * Client-only plugin: it fills the main chat area. The view can call a local
+ * Ollama server or an OpenAI-compatible server directly from the browser, and
+ * falls back to a deterministic Mock mode when no model is available. It is
+ * interchangeable with the default EchoChat view because only one chat view
+ * mounts at a time.
  */
 export default function installLlmChat(api: ChatClientApi): void {
-  api.mountPanel({
+  api.mountView({
     id: 'llm-chat',
-    title: 'AI 채팅',
-    side: 'left',
     render(body) {
       body.classList.add('llm-chat-host')
 

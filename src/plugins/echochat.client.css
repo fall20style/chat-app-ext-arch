@@ -1,0 +1,15 @@
+.view.echochat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.view.echochat .messages {
+  flex: 1;
+  min-height: 0;
+}
+
+.view.echochat .composer,
+.view.echochat .hint {
+  flex: none;
+}

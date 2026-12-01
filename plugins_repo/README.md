@@ -8,6 +8,7 @@
 | `history-memory-0.1.0.zip` | 서버 | 1.9 KiB |
 | `router-echo-0.1.0.zip` | 서버 | 1.8 KiB |
 | `router-broadcast-0.1.0.zip` | 서버 | 1.7 KiB |
+| `echochat-0.1.0.zip` | 클라이언트 | 3.3 KiB |
 | `friends-list-0.1.0.zip` | 클라이언트 | 3.3 KiB |
 | `notes-0.1.0.zip` | 클라이언트 | 2.5 KiB |
 | `llm-chat-0.1.0.zip` | 클라이언트 | 8.7 KiB |

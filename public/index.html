@@ -37,28 +37,15 @@
 
         <ul class="members" id="members" aria-label="참여자"></ul>
 
-        <section class="messages" id="messages" aria-label="메시지">
-          <ol class="messages__list" id="message-list" aria-live="polite"></ol>
-          <p class="empty" id="empty">아직 메시지가 없어요. 첫 메시지를 보내보세요.</p>
-        </section>
+        <div class="chat-area">
+          <p class="notice" id="notice" role="alert" hidden></p>
 
-        <p class="notice" id="notice" role="alert" hidden></p>
-
-        <form class="composer" id="composer">
-          <label class="sr-only" for="input">메시지</label>
-          <textarea
-            id="input"
-            class="composer__input"
-            rows="1"
-            placeholder="메시지를 입력하세요"
-            autocomplete="off"
-            spellcheck="false"
-          ></textarea>
-          <button class="composer__send" id="send" type="submit" aria-label="보내기">
-            <span aria-hidden="true">↑</span>
-          </button>
-        </form>
-        <p class="hint">Enter로 전송 · Shift+Enter로 줄바꿈</p>
+          <div class="chat-view" id="chat-view">
+            <p class="chat-view__empty" id="chat-view-empty">
+              채팅 뷰 플러그인이 없습니다. 설정에서 뷰 플러그인을 불러오세요.
+            </p>
+          </div>
+        </div>
       </main>
 
       <aside class="dock dock--right" id="dock-right" aria-label="오른쪽 패널"></aside>
@@ -79,6 +66,9 @@
             <h3 class="settings__section-title">사용자 뷰</h3>
             <ul class="settings__plugins"></ul>
             <p class="settings__empty" hidden>사용할 수 있는 뷰 플러그인이 없습니다.</p>
+            <p class="settings__note">
+              채팅 뷰는 한 번에 하나만 켤 수 있습니다. 다른 뷰로 바꾸려면 먼저 내리세요.
+            </p>
           </section>
           <section class="settings__section">
             <h3 class="settings__section-title">서버 플러그인</h3>

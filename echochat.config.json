@@ -4,8 +4,8 @@
   "plugins": [
     "history-memory",
     "router-echo",
-    "plugins_repo/friends-list-0.1.0.zip",
-    "plugins_repo/llm-chat-0.1.0.zip"
+    "plugins_repo/echochat-0.1.0.zip",
+    "plugins_repo/friends-list-0.1.0.zip"
   ],
   "pluginCatalog": "plugins_repo",
   "historyCapacity": 200,
