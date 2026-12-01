@@ -2,3 +2,5 @@ node_modules/
 public/app.js
 .echochat/
 *.log
+examples/**/dist/
+examples/**/.build/

@@ -13,6 +13,7 @@
     "dev": "node scripts/dev.ts",
     "start": "pnpm run build:client && node src/server/main.ts",
     "pack:plugins": "node scripts/pack-plugins.ts",
+    "build:plugin": "node scripts/build-plugin.ts",
     "test": "node --test test/",
     "typecheck": "tsc --noEmit",
     "check": "pnpm run typecheck && pnpm run test"

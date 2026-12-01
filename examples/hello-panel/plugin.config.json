@@ -1,0 +1,9 @@
+{
+  "name": "hello-panel",
+  "version": "0.1.0",
+  "description": "접속자 수와 인사 버튼을 보여주는 예제 패널 플러그인입니다.",
+  "kind": "panel",
+  "client": "src/client.ts",
+  "styles": ["src/client.css"],
+  "outDir": "dist"
+}

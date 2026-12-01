@@ -5,6 +5,7 @@ TypeScript로 만든 채팅 앱입니다. 기본 **EchoChat 뷰**는 혼자 메�
 **클라이언트 플러그인 zip**이라 **AI 채팅 뷰(LLM Chat)로 교체**할 수 있고, 친구 목록 패널은 좌/우 도크에 붙습니다.
 설정 화면에서는 zip으로 배포된 뷰와 패널을 서버 재시작 없이 **불러오고 내릴 수 있고**,
 디버그용 **플러그인 벤치 뷰**로 로드/언로드 메모리도 잴 수 있습니다.
+플러그인은 `plugin.config.json`과 `pnpm build:plugin`으로 **하나만 따로 빌드**할 수 있습니다.
 
 - 서버: Node.js + `ws` (WebSocket), 별도 빌드 없이 TypeScript를 그대로 실행
 - 클라이언트: TypeScript + DOM, esbuild로 번들
@@ -31,6 +32,7 @@ pnpm dev
 | `pnpm build:client` | 클라이언트 번들만 빌드 (`public/app.js`) |
 | `pnpm watch:client` | 클라이언트 번들 watch |
 | `pnpm pack:plugins` | 플러그인 zip을 `plugins_repo/`에 생성 |
+| `pnpm build:plugin <dir>` | 플러그인 하나만 빌드해 zip 생성 ([가이드](docs/plugin-development.md)) |
 | `pnpm test` | 단위/통합 테스트 (실제 WebSocket 서버 사용) |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm check` | typecheck + test |
@@ -76,8 +78,18 @@ src/
 public/
   index.html, styles.css
 plugins_repo/            pnpm pack:plugins가 만든 배포용 zip
+examples/
+  hello-panel/           단독 빌드 예제 클라이언트 플러그인
+    plugin.config.json   이름, 버전, 엔트리, UI 종류, 스타일
+    src/client.ts        패널 설치 함수
+    src/client.css       패널 스타일
+docs/
+  plugin-development.md  플러그인 단독 빌드·설치 가이드
 scripts/
-  pack-plugins.ts        플러그인 번들 + zip 생성
+  plugin-builder.ts      플러그인 번들 + zip 생성 (공용)
+  plugin-config.ts       plugin.config.json 검증
+  build-plugin.ts        플러그인 하나만 빌드하는 CLI
+  pack-plugins.ts        카탈로그 전체를 plugins_repo/에 패킹
   dev.ts                 개발 실행
 ```
 
@@ -234,6 +246,35 @@ zip을 그대로 설정에 넣으면 됩니다.
 - 패키지 목록과 버전은 `src/plugins/catalog.ts`에서 관리하며, 각 플러그인의 기본 export가 패키지 엔트리입니다.
 
 배포본을 쓰도록 바꿔도 동작은 같습니다. 내장 이름(`router-echo`)은 개발 편의를 위한 별칭입니다.
+
+### 플러그인 단독 빌드
+
+카탈로그 전체가 아니라 플러그인 하나만 빌드하려면 `plugin.config.json`이 있는 디렉터리를 넘깁니다.
+
+```sh
+pnpm build:plugin examples/hello-panel
+pnpm build:plugin examples/hello-panel --out plugins_repo
+```
+
+```json
+{
+  "name": "hello-panel",
+  "version": "0.1.0",
+  "description": "접속자 수와 인사 버튼을 보여주는 예제 패널 플러그인입니다.",
+  "kind": "panel",
+  "client": "src/client.ts",
+  "styles": ["src/client.css"]
+}
+```
+
+- `client`(브라우저 엔트리)와 `server`(Node 엔트리) 중 최소 하나를 선언합니다.
+- `kind`는 `view` 또는 `panel`이고, `styles`는 클라이언트 스타일시트 목록입니다.
+- 출력은 기본적으로 `<plugin-dir>/dist/<name>-<version>.zip`이고, `--out` 또는 설정의 `outDir`로 바꿉니다.
+- 빌드는 esbuild 번들과 `plugin.json`/`README.md` 생성까지 앱의 `pack:plugins`와 같은 경로를 씁니다.
+- `examples/hello-panel`을 복사하면 새 플러그인의 출발점이 됩니다.
+
+설정 레퍼런스, 클라이언트/서버 계약, 설치 방법, 트러블슈팅은
+[플러그인 개발 가이드](docs/plugin-development.md)에 정리되어 있습니다.
 
 ### 친구 목록 (클라이언트 플러그인)
 
@@ -435,6 +476,7 @@ export default function install(api: ChatClientApi): (() => void) | void {
 - 커널의 의존성 검증, 중복 제공 거부, 실패 시 롤백, 역순 정리
 - 외부 플러그인 모듈 로딩과 잘못된 모듈 거부
 - zip 패키지 로딩, 매니페스트/API 버전/`kind` 검증, zip slip 차단
+- `plugin.config.json` 검증, 예제 플러그인 단독 빌드, 생성된 zip의 매니페스트·엔트리·로드
 - 클라이언트 전용 zip 로딩, `/plugins/index.json`(종류 포함)·모듈·CSS 서빙, 플러그인 경로 탈출 차단
 - 카탈로그 탐색, 설정에 없는 뷰의 `enabled: false` 노출, 깨진 zip 경고, 설정된 뷰와의 병합
 - AI 채팅 설정 병합, Ollama/OpenAI 요청 경로 정규화, 응답 파싱, 오류 메시지, Mock 응답의 결정성
