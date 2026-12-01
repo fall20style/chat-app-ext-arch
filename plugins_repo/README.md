@@ -8,11 +8,14 @@
 | `history-memory-0.1.0.zip` | 서버 | 1.9 KiB |
 | `router-echo-0.1.0.zip` | 서버 | 1.8 KiB |
 | `router-broadcast-0.1.0.zip` | 서버 | 1.7 KiB |
-| `echochat-0.1.0.zip` | 클라이언트 (뷰) | 3.4 KiB |
-| `friends-list-0.1.0.zip` | 클라이언트 (패널) | 3.4 KiB |
-| `notes-0.1.0.zip` | 클라이언트 (패널) | 2.6 KiB |
-| `llm-chat-0.1.0.zip` | 클라이언트 (뷰) | 8.7 KiB |
-| `plugin-bench-0.1.0.zip` | 클라이언트 (뷰) | 9.5 KiB |
+| `echochat-0.1.0.zip` | 클라이언트 (뷰) | 3.5 KiB |
+| `friends-list-0.1.0.zip` | 클라이언트 (패널) | 3.5 KiB |
+| `notes-0.1.0.zip` | 클라이언트 (패널) | 2.7 KiB |
+| `llm-chat-0.1.0.zip` | 클라이언트 (뷰) | 8.9 KiB |
+| `plugin-bench-0.1.0.zip` | 클라이언트 (뷰) | 9.6 KiB |
+
+클라이언트 패키지의 `kind`는 `view`(메인 채팅 영역) 또는 `panel`(좌/우 도크)입니다.
+`kind`가 없는 클라이언트 패키지는 패널로 취급됩니다.
 
 ## 사용
 
@@ -28,6 +31,8 @@
 클라이언트 플러그인은 서버가 `/plugins/index.json`으로 목록을 알려주고, 브라우저가 모듈과 CSS를
 동적으로 불러와 뷰나 패널을 붙입니다. `echochat.config.json`의 `pluginCatalog`가 이 디렉터리를 가리키면
 설정에 넣지 않은 클라이언트 zip도 설정 화면의 `불러오기` 목록에 나타납니다.
+
+설정 화면에서는 zip을 설정에서 빼지 않고도 이 탭에서만 뷰나 패널을 켜고 끌 수 있습니다.
 
 ## 다시 만들기
 

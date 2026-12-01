@@ -3,11 +3,13 @@
 TypeScript로 만든 채팅 앱입니다. 기본 **EchoChat 뷰**는 혼자 메시지를 보내면 Echo가 같은 내용을 돌려주고,
 같은 서버를 **라우터 플러그인 교체만으로** 여러 명 채팅으로 바꿀 수 있습니다. 메인 채팅 뷰 자체도
 **클라이언트 플러그인 zip**이라 **AI 채팅 뷰(LLM Chat)로 교체**할 수 있고, 친구 목록 패널은 좌/우 도크에 붙습니다.
-설정 화면에서는 zip으로 배포된 뷰를 서버 재시작 없이 **불러오고 내릴 수 있습니다**.
+설정 화면에서는 zip으로 배포된 뷰와 패널을 서버 재시작 없이 **불러오고 내릴 수 있고**,
+디버그용 **플러그인 벤치 뷰**로 로드/언로드 메모리도 잴 수 있습니다.
 
 - 서버: Node.js + `ws` (WebSocket), 별도 빌드 없이 TypeScript를 그대로 실행
 - 클라이언트: TypeScript + DOM, esbuild로 번들
 - 의존성: `ws`, `fflate` (+ 개발용 `typescript`, `esbuild`)
+- Node.js 24.9 이상 필요
 
 ## 실행
 
@@ -26,6 +28,8 @@ pnpm dev
 | --- | --- |
 | `pnpm start` | 클라이언트 번들 빌드 → 서버 실행 |
 | `pnpm dev` | esbuild watch + `node --watch` 서버 |
+| `pnpm build:client` | 클라이언트 번들만 빌드 (`public/app.js`) |
+| `pnpm watch:client` | 클라이언트 번들 watch |
 | `pnpm pack:plugins` | 플러그인 zip을 `plugins_repo/`에 생성 |
 | `pnpm test` | 단위/통합 테스트 (실제 WebSocket 서버 사용) |
 | `pnpm typecheck` | `tsc --noEmit` |
@@ -40,7 +44,7 @@ src/
     services.ts          ServiceMap + MessageRouter / HistoryStore 인터페이스
     kernel.ts            플러그인 커널 (effect, provide, get, dispose)
     protocol.ts          WebSocket 프레임 검증
-    client-plugin.ts     클라이언트 플러그인 API (mountView, mountPanel, 메시지/연결)
+    client-plugin.ts     클라이언트 플러그인 API (mountView, mountPanel, getPlugins, 메시지/연결)
   plugins/
     history-memory.ts    참여자별 인메모리 히스토리
     router-echo.ts       기본값: 보낸 사람에게 Echo 응답
@@ -67,8 +71,8 @@ src/
   client/
     main.ts              연결, 재연결, 메시지 상태, 뷰/패널 호스팅
     docks.ts             좌/우 도크와 패널 위치 기억
-    plugins.ts           클라이언트 플러그인 런타임 로더 (load/unload)
-    settings.ts          설정 화면과 플러그인 목록
+    plugins.ts           클라이언트 플러그인 런타임 (종류, load/unload, 스코프 API)
+    settings.ts          설정 화면과 플러그인 목록 (뷰/패널 배지)
 public/
   index.html, styles.css
 plugins_repo/            pnpm pack:plugins가 만든 배포용 zip
@@ -215,7 +219,8 @@ plugins_repo/
 | `README.md` | 패키지 설명 |
 
 클라이언트 패키지의 `kind`는 UI 종류를 정합니다. `view`는 메인 채팅 영역, `panel`은 좌/우 도크 패널이며,
-값이 없으면 `panel`로 봅니다. 목록에 없는 값은 패키지 로드 단계에서 거부됩니다.
+값이 없으면 `panel`로 봅니다. 목록에 없는 값은 패키지 로드 단계에서 거부됩니다. 서버 전용 패키지에는 쓰지
+않고, 서버가 `/plugins/index.json`에 그대로 실어 보내므로 설정 화면에서 `뷰`/`패널` 배지로 보입니다.
 
 zip을 그대로 설정에 넣으면 됩니다.
 
@@ -320,24 +325,32 @@ zip을 그대로 설정에 넣으면 됩니다.
 3. 사이클마다 대상을 불러오고 내린 뒤 힙, DOM 노드, 플러그인 스타일, 패널/뷰 수를 샘플로 남깁니다.
 4. `중지`는 남은 사이클을 건너뛰고, `리포트 복사`는 요약과 전체 샘플을 클립보드로 보냅니다. `초기화`는 결과를 비웁니다.
 
+샘플은 대상을 내린 직후에 찍습니다. 그래서 사이클이 끝난 뒤에도 남아 있는 힙·DOM 노드·스타일이 곧 정리
+누수 신호입니다.
+
 - **패널 대상**(`friends-list`, `notes`)은 그 자리에서 켜고 끕니다. 측정이 끝나면 실행 전 상태로 되돌립니다.
 - **뷰 대상**(`echochat`, `llm-chat`)은 메인 영역을 하나만 쓸 수 있어서, 벤치가 사이클마다 잠시 내려갔다가
-  다시 붙습니다. 측정 중 화면이 깜빡이는 것은 정상입니다.
+  다시 붙습니다. 측정 중 화면이 깜빡이는 것은 정상이고, 진행 상황은 모듈 상태에 남아 계속됩니다.
 - 첫 사이클은 모듈 import와 스타일 로딩 비용이 들어 **워밍업**으로 제외합니다. 판정은 나머지 사이클의
   **사이클당 힙 증가 중간값**이 256 KiB를 넘을 때만 "누수 의심"입니다.
+- 워밍업을 뺀 샘플이 3개 미만이면(반복 3회 이하) 추세를 판단하지 않고 `판정 불가`로 둡니다.
 - 같은 모듈은 두 번째 import부터 캐시되므로 모듈 재평가 비용은 다시 들어가지 않습니다. 이 벤치가 재는 것은
   설치·정리 코드가 남기는 메모리입니다.
 - `performance.memory`는 Chromium 계열에만 있습니다. `--js-flags=--expose-gc`로 실행하면 샘플 전에 GC를 돌려
   값이 더 안정적입니다. GC가 없으면 수집 시점에 따라 판정이 흔들릴 수 있습니다.
 - 벤치 자신의 UI는 DOM 노드 수에서 빼고, 표는 최근 20행만 보여줍니다. 전체 샘플은 복사한 리포트에 남습니다.
+- 카드에는 시작 힙, 최근 힙, 순증가, 사이클당 중간값, DOM/스타일 델타, 판정이 나옵니다. 리포트에는 이 요약과
+  함께 `cycle`, `heap`, `heapDelta`, `dom`, `styles`, `panels`, `views` 열의 전체 샘플 표가 들어갑니다.
+  최근 5회 측정은 뷰 아래 `이전 측정` 목록에 남습니다.
 
 ### 설정과 런타임 로드/언로드
 
-헤더 오른쪽 톱니바퀴 버튼을 누르면 설정 화면이 열립니다. **사용자 뷰** 목록에는 서버가 광고하는
+헤더 오른쪽 톱니바퀴 버튼을 누르면 설정 화면이 열립니다. **사용자 뷰/패널** 목록에는 서버가 광고하는
 클라이언트 플러그인이 모두 나오고, 각 항목의 `불러오기`/`내리기` 버튼으로 이 탭에서만 즉시 켜고 끌 수 있습니다.
 
-- `enabled: true`인 플러그인은 페이지를 열 때 자동으로 설치됩니다. 설정에서 내리면 새로고침 전까지 유지됩니다.
+- `enabled: true`인 플러그인은 페이지를 열 때 자동으로 설치됩니다. 설정에서 내리면 새로고침 전까지 그 상태가 유지됩니다.
 - `enabled: false`인 카탈로그 플러그인은 `불러오기`를 눌러야 뷰나 패널이 붙습니다. 새로고침하면 다시 내려간 상태로 돌아갑니다.
+- 이름 옆의 `뷰`/`패널` 배지는 `kind`를 보여줍니다. `view`는 메인 채팅 영역, `panel`은 도크에 붙고, 값이 없으면 패널로 봅니다.
 - 내리면 그 플러그인이 만든 뷰·패널, `onMembers`/`onMessages`/`onConnection` 구독, 주입한 `<link>`까지 함께 정리됩니다.
 - 설치가 실패하면 목록에 오류가 표시되고 채팅과 다른 플러그인은 계속 동작합니다. 이미 다른 채팅 뷰가 켜져 있으면
   그 뷰를 먼저 내려야 합니다.
@@ -346,7 +359,7 @@ zip을 그대로 설정에 넣으면 됩니다.
 `notes-0.1.0.zip`은 설정 화면을 시험하기 위한 카탈로그 전용 패널입니다. 왼쪽 도크에 메모 패널을 붙이고
 입력 내용을 `localStorage`에 저장합니다. `plugins`에는 넣지 않았으므로 부팅 직후에는 내려가 있습니다.
 `llm-chat-0.1.0.zip`도 카탈로그에만 있어, 설정에서 불러오면 기본 `echochat` 뷰 대신 AI 채팅이 붙습니다.
-두 채팅 뷰는 한 번에 하나만 켤 수 있습니다. `plugin-bench-0.1.0.zip`도 카탈로그 전용이며, 로드/언로드
+뷰 플러그인은 한 번에 하나만 켤 수 있습니다. `plugin-bench-0.1.0.zip`도 카탈로그 전용이며, 로드/언로드
 메모리를 재는 디버그 뷰입니다.
 
 ```json
@@ -381,12 +394,14 @@ export default function install(api: ChatClientApi): (() => void) | void {
 메인 채팅 뷰를 제공하려면 `api.mountView({ id, render })`를 씁니다. 한 번에 하나만 마운트되고,
 `getMessages`/`onMessages`/`sendMessage`/`isConnected`/`onConnection`/`getMaxTextLength`로 셸의 메시지 상태와
 전송을 사용합니다. `echochat.client.ts`가 기본 뷰 구현입니다. `api.getPlugins()`는 이 탭의 플러그인
-목록과 로드/언로드를 노출하므로, 벤치 같은 도구 플러그인이 다른 플러그인을 켜고 끌 수 있습니다.
+목록(`list`)과 `load`/`unload`를 노출합니다. 항목은 `name`, `version`, `kind`, `enabled`, `loaded`, 마지막 오류를
+담고, `load`는 설치에 실패해도 reject 대신 그 항목의 `error`를 채웁니다. 벤치 같은 도구 플러그인이 다른
+플러그인을 켜고 끌 때 씁니다.
 
-`render`가 반환한 함수는 뷰나 패널이 제거될 때 구독 정리에 사용됩니다. 설치 함수가 정리 함수를 반환하면
-설정에서 플러그인을 내릴 때 함께 실행됩니다. `mountView`/`mountPanel`과 구독으로 만든 것은 매니저가 추적하므로
-따로 정리하지 않아도 됩니다. 서버는 패키지 디렉터리 밖으로 벗어나는 요청을 403으로 거부하므로,
-zip에 선언된 `client`/`styles`만 서빙됩니다.
+`mountView`/`mountPanel`은 `remove()` 핸들을 돌려줍니다. `render`가 반환한 함수는 뷰나 패널이 제거될 때
+구독 정리에 사용됩니다. 설치 함수가 정리 함수를 반환하면 설정에서 플러그인을 내릴 때 함께 실행됩니다.
+`mountView`/`mountPanel`과 구독으로 만든 것은 매니저가 추적하므로 따로 정리하지 않아도 됩니다.
+서버는 패키지 디렉터리 밖으로 벗어나는 요청을 403으로 거부하므로, zip에 선언된 `client`/`styles`만 서빙됩니다.
 
 ### 확장 지점
 
@@ -394,6 +409,7 @@ zip에 선언된 `client`/`styles`만 서빙됩니다.
 - **서버 쪽 AI 응답**: `route`가 비동기이므로 LLM 호출 후 `kind: 'direct'` 응답을 반환 가능
   (지금의 `llm-chat`은 브라우저에서 로컬 모델을 직접 호출하는 클라이언트 뷰)
 - **히스토리 영속화**: `HistoryStore`를 SQLite/Redis 구현으로 교체 (`history-memory` 대신 새 플러그인)
+- **도구 뷰**: `getPlugins()`로 다른 뷰/패널을 켜고 끄는 디버그·관리 뷰 (예: `plugin-bench`)
 - **서비스 추가**: `ServiceMap`에 이름을 추가하고 `provide`/`get`으로 연결
 
 ## 동작 세부
@@ -418,8 +434,8 @@ zip에 선언된 `client`/`styles`만 서빙됩니다.
 - 설정에 따라 전달 방식이 실제로 바뀌는지 (플러그인 교체 검증)
 - 커널의 의존성 검증, 중복 제공 거부, 실패 시 롤백, 역순 정리
 - 외부 플러그인 모듈 로딩과 잘못된 모듈 거부
-- zip 패키지 로딩, 매니페스트/API 버전 검증, zip slip 차단
-- 클라이언트 전용 zip 로딩, `/plugins/index.json`·모듈·CSS 서빙, 플러그인 경로 탈출 차단
+- zip 패키지 로딩, 매니페스트/API 버전/`kind` 검증, zip slip 차단
+- 클라이언트 전용 zip 로딩, `/plugins/index.json`(종류 포함)·모듈·CSS 서빙, 플러그인 경로 탈출 차단
 - 카탈로그 탐색, 설정에 없는 뷰의 `enabled: false` 노출, 깨진 zip 경고, 설정된 뷰와의 병합
 - AI 채팅 설정 병합, Ollama/OpenAI 요청 경로 정규화, 응답 파싱, 오류 메시지, Mock 응답의 결정성
 - 플러그인 벤치의 입력 범위, 워밍업 제외, 중간값 기반 누수 판정, 바이트/델타 포맷, 리포트 형식

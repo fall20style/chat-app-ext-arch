@@ -178,8 +178,10 @@ function packageReadme(
 
 \`client.mjs\`의 기본 export는 \`(api) => void | cleanup\` 설치 함수입니다. 메인 채팅 영역은
 \`api.mountView({ id, render })\`로, 좌/우 도크 패널은 \`api.mountPanel({ id, title, side, render })\`로 붙입니다.
+\`plugin.json\`의 \`kind\`는 둘 중 무엇인지(\`view\` 또는 \`panel\`, 생략 시 \`panel\`)를 정합니다.
 뷰는 한 번에 하나만 마운트되며, 메시지는 \`getMessages\`/\`onMessages\`/\`sendMessage\`, 접속자는
-\`getMembers\`/\`onMembers\`로 읽고 구독합니다. 설정 화면에서 내리면 뷰·패널·구독·스타일이 함께 정리되며,
+\`getMembers\`/\`onMembers\`로 읽고 구독합니다. 다른 플러그인을 켜고 끄려면 \`api.getPlugins()\`의
+\`list\`/\`load\`/\`unload\`를 씁니다. 설정 화면에서 내리면 뷰·패널·구독·스타일이 함께 정리되며,
 반환한 정리 함수도 실행됩니다.`)
   }
 
@@ -231,6 +233,9 @@ function indexReadme(built: readonly BuiltPackage[]): string {
 | --- | --- | --- |
 ${rows}
 
+클라이언트 패키지의 \`kind\`는 \`view\`(메인 채팅 영역) 또는 \`panel\`(좌/우 도크)입니다.
+\`kind\`가 없는 클라이언트 패키지는 패널로 취급됩니다.
+
 ## 사용
 
 \`echochat.config.json\`의 \`plugins\`에 zip 경로를 그대로 넣습니다.
@@ -245,6 +250,8 @@ ${rows}
 클라이언트 플러그인은 서버가 \`/plugins/index.json\`으로 목록을 알려주고, 브라우저가 모듈과 CSS를
 동적으로 불러와 뷰나 패널을 붙입니다. \`echochat.config.json\`의 \`pluginCatalog\`가 이 디렉터리를 가리키면
 설정에 넣지 않은 클라이언트 zip도 설정 화면의 \`불러오기\` 목록에 나타납니다.
+
+설정 화면에서는 zip을 설정에서 빼지 않고도 이 탭에서만 뷰나 패널을 켜고 끌 수 있습니다.
 
 ## 다시 만들기
 
